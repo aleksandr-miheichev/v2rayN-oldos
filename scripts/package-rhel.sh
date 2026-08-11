@@ -524,13 +524,13 @@ Requires:       cairo, pango, openssl, mesa-libEGL, mesa-libGL
 Requires:       krb5-libs%{?_isa}, libicu%{?_isa}, tzdata
 # Avalonia loads X11 dynamically; libSM also requires the matching libICE.
 Requires:       libX11%{?_isa}, libSM%{?_isa}
-Requires:       glibc >= 2.28
-Requires:       fontconfig >= 2.15.0
+Requires:       glibc >= 2.34
+Requires:       fontconfig >= 2.13.1
 Requires:       desktop-file-utils >= 0.26
 Requires:       xdg-utils >= 1.1.3
-Requires:       coreutils >= 9.4
-Requires:       bash >= 5.2.21
-Requires:       freetype >= 2.13
+Requires:       coreutils >= 8.32
+Requires:       bash >= 5.1
+Requires:       freetype >= 2.10
 
 %description
 v2rayN Linux for Red Hat Enterprise Linux

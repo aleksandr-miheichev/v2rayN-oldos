@@ -622,9 +622,9 @@ package_binary() {
 
   # x64 and arm64 were verified end to end: every shipped native in the publish output tops out
   # at glibc 2.28 (the SQLite library).
-  local libc6_minimum="2.28"
+  local libc6_minimum="2.34"
 
-  extra_depends="libc6 (>= ${libc6_minimum}), fontconfig (>= 2.15.0), desktop-file-utils (>= 0.26), xdg-utils (>= 1.1.3), coreutils (>= 9.4), bash (>= 5.2.21), libfreetype6 (>= 2.13)"
+  extra_depends="libc6 (>= ${libc6_minimum}), fontconfig (>= 2.13.1), desktop-file-utils (>= 0.26), xdg-utils (>= 1.1.3), coreutils (>= 8.32), bash (>= 5.1), libfreetype6 (>= 2.11)"
   # .NET runtime dependencies not covered by ELF dependency scanning.
   extra_depends+=", ca-certificates, libgssapi-krb5-2, libicu78 | libicu76 | libicu74 | libicu72, libssl3t64 | libssl3, tzdata"
   # Avalonia loads X11 dynamically; libsm6 also depends on libice6.
