@@ -14,8 +14,6 @@ PKGROOT="v2rayN-publish"
 PROJECT_HINT="v2rayN.Desktop/v2rayN.Desktop.csproj"
 OUTPUT_DIR="${HOME}/debbuild"
 
-DOTNET_SDK_VERSION="${DOTNET_SDK_VERSION:-10.0.115}"
-
 OS_ID=""
 OS_NAME=""
 OS_VERSION_ID=""
@@ -123,12 +121,13 @@ install_dependencies() {
         "libfontconfig1:${foreign_arch}"
     fi
 
-    wget -q https://dot.net/v1/dotnet-install.sh
-    chmod +x dotnet-install.sh
-    ./dotnet-install.sh --version "$DOTNET_SDK_VERSION" --install-dir "$HOME/.dotnet"
+    local script_dir
+    script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+    bash "$script_dir/fork/install-dotnet-sdk.sh"
 
-    export PATH="$HOME/.dotnet:$PATH"
-    export DOTNET_ROOT="$HOME/.dotnet"
+    DOTNET_ROOT="$(cd "${FORK_DOTNET_ROOT:-"$HOME/.dotnet"}" && pwd)"
+    export DOTNET_ROOT
+    export PATH="$DOTNET_ROOT:$PATH"
 
     dotnet --info >/dev/null 2>&1 && install_ok=1
   fi
@@ -230,7 +229,7 @@ apply_channel_or_keep() {
 
   if [[ "$ch" == "keep" ]]; then
     echo "[*] Keep current repository state (no checkout)."
-    VERSION="$(git describe --tags --abbrev=0 2>/dev/null || echo '0.0.0+git')"
+    VERSION="${FORK_VERSION:-$(git describe --tags --abbrev=0 2>/dev/null || echo '0.0.0+git')}"
     VERSION="${VERSION#v}"
     return 0
   fi
