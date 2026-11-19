@@ -507,13 +507,11 @@ publish_binary() {
 
   dotnet clean "$PROJECT" -c Release
   rm -rf "$(dirname "$PROJECT")/bin/Release/net10.0" || true
-  dotnet restore "$PROJECT" -r "$rid"
   dotnet publish "$PROJECT" \
     -c Release \
     -r "$rid" \
     -p:PublishSingleFile=false \
-    -p:SelfContained=true \
-    --no-restore
+    -p:SelfContained=true
 }
 
 write_launcher_file() {
@@ -754,15 +752,17 @@ print_summary() {
 
 main() {
   local targets=()
+  local selected_targets
   local arch=""
 
   parse_args "$@"
   detect_environment
+  selected_targets="$(select_targets)" || return 1
+  mapfile -t targets <<< "$selected_targets"
   install_dependencies
   prepare_workspace
   resolve_version
 
-  mapfile -t targets < <(select_targets)
   [[ "${ARCH_OVERRIDE:-}" == "all" ]] && BUILT_ALL=1 || BUILT_ALL=0
 
   for arch in "${targets[@]}"; do
