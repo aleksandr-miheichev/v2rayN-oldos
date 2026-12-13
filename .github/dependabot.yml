@@ -7,12 +7,10 @@ version: 2
 # here as well, two sources would be editing the same lines and nearly every
 # upstream dependency bump would land as a rebase conflict.
 #
-# What is left is the one dependency this fork owns: the native SQLite package
-# that replaces upstream's. It stays pinned rather than floating, because an
-# upgrade that arrives as a commit can be reverted, appears in the release
-# notes, and is checked by the ABI guard before it can merge. A floating
-# version would swap the shipped native library with no commit and no review --
-# which is how support for older systems was lost in the first place.
+# The fork owns the SourceGear.sqlite3 pin used when replacing the legacy
+# Repobot provider. The current upstream SQLite package and its updates arrive
+# through upstream sync. The ABI guard checks dependency updates against the
+# fork's Linux compatibility floor.
 updates:
   - package-ecosystem: "nuget"
     directory: "/v2rayN"

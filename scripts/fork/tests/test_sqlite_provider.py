@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 REPOBOT = "Repobot.SQLite.Unofficial"
 SOURCEGEAR = "SourceGear.sqlite3"
+SQLITE = "SQLite"
 
 
 @unittest.skipUnless(shutil.which("dotnet"), "the pinned .NET SDK is required")
@@ -23,6 +24,7 @@ class LegacySqliteProviderTests(unittest.TestCase):
   <ItemGroup>
     <PackageVersion Include="{REPOBOT}" Version="9.0.0" />
     <PackageVersion Include="{SOURCEGEAR}" Version="9.0.1" />
+    <PackageVersion Include="{SQLITE}" Version="9.0.2" />
   </ItemGroup>
 </Project>""",
                 encoding="utf-8",
@@ -58,7 +60,8 @@ class LegacySqliteProviderTests(unittest.TestCase):
                 )
 
     def test_leaves_other_projects_and_other_provider_choices_alone(self):
-        for project, provider, version in (("Other", REPOBOT, "9.0.0"), ("ServiceLib", SOURCEGEAR, "9.0.1")):
+        cases = (("Other", REPOBOT, "9.0.0"), ("ServiceLib", SOURCEGEAR, "9.0.1"), ("ServiceLib", SQLITE, "9.0.2"))
+        for project, provider, version in cases:
             with self.subTest(project=project, provider=provider):
                 packages, versions = self.evaluate(project, provider)
                 self.assertEqual([provider], packages)
