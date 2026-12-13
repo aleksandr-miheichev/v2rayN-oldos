@@ -487,9 +487,9 @@ class PackageZipIdentity(ShellFixture):
         self.assertEqual(values["build_artifact_name"], "arm64-aot")
 
 
-class DebianVersionResolution(ShellFixture):
-    def resolve(self, fork_version: str, requested: str = "") -> subprocess.CompletedProcess[str]:
-        source = (ROOT / "package-debian.sh").read_text(encoding="utf-8")
+class NativePackageVersionResolution(ShellFixture):
+    def resolve(self, packager: str, fork_version: str, requested: str = "") -> subprocess.CompletedProcess[str]:
+        source = (ROOT / "scripts" / f"package-{packager}.sh").read_text(encoding="utf-8")
         script = self.work / "package-debian.sh"
         script.write_text(source.rsplit('main "$@"', 1)[0], encoding="utf-8", newline="\n")
         return self.shell(r'''
@@ -508,20 +508,26 @@ printf 'resolved=%s\n' "$VERSION"
         })
 
     def test_release_identity_survives_unavailable_git(self) -> None:
-        result = self.resolve("7.25.6.42")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("resolved=7.25.6.42", result.stdout.splitlines())
+        for packager in ("debian", "rhel"):
+            with self.subTest(packager=packager):
+                result = self.resolve(packager, "7.25.6.42")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("resolved=7.25.6.42", result.stdout.splitlines())
 
     def test_conflicting_release_identities_fail_instead_of_packaging_another_version(self) -> None:
-        result = self.resolve("7.25.6.42", "7.25.6.41")
-        self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("7.25.6.41", result.stderr)
-        self.assertIn("7.25.6.42", result.stderr)
+        for packager in ("debian", "rhel"):
+            with self.subTest(packager=packager):
+                result = self.resolve(packager, "7.25.6.42", "7.25.6.41")
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("7.25.6.41", result.stderr)
+                self.assertIn("7.25.6.42", result.stderr)
 
     def test_development_identity_survives_unavailable_git(self) -> None:
-        result = self.resolve("0.0.0.0")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("resolved=0.0.0.0", result.stdout.splitlines())
+        for packager in ("debian", "rhel"):
+            with self.subTest(packager=packager):
+                result = self.resolve(packager, "0.0.0.0")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("resolved=0.0.0.0", result.stdout.splitlines())
 
 
 @unittest.skipIf(os.name == "nt", "The container's POSIX sh is exercised on Linux")
@@ -530,7 +536,8 @@ class NativePackageWorkflow(ShellFixture):
         jobs = yaml.safe_load((ROOT / ".github/workflows/build-linux.yml").read_text())["jobs"]
         job = jobs[job_name]
         step = next(s for s in job["steps"] if s.get("name", "").startswith("Package "))
-        package_script = self.work / ("package-debian.sh" if job_name == "deb" else "package-rhel.sh")
+        package_script = self.work / "scripts" / ("package-debian.sh" if job_name == "deb" else "package-rhel.sh")
+        package_script.parent.mkdir(exist_ok=True)
         package_script.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$INVOCATION_OUTPUT"\n', encoding="utf-8")
         package_script.chmod(0o755)
         command = self.work / "package-step.sh"
@@ -667,7 +674,7 @@ class DebianMetadataGate(ShellFixture):
         self.assertTrue(uploaded, result.stdout + result.stderr)
 
     def test_production_packager_embeds_the_explicit_version_on_both_architectures(self) -> None:
-        source = (ROOT / "package-debian.sh").read_text(encoding="utf-8")
+        source = (ROOT / "scripts/package-debian.sh").read_text(encoding="utf-8")
         script = self.work / "package-debian.sh"
         script.write_text(source.rsplit('main "$@"', 1)[0], encoding="utf-8", newline="\n")
         result = self.shell(r'''

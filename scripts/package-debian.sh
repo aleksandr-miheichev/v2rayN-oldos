@@ -250,7 +250,14 @@ apply_channel_or_keep() {
 }
 
 resolve_version() {
-  if git rev-parse --git-dir >/dev/null 2>&1; then
+  # CI has already checked out the release source. Preserve its version even
+  # when Git cannot read the checkout inside the packaging container.
+  if [[ -n "${FORK_VERSION:-}" ]]; then
+    VERSION="${FORK_VERSION#v}"
+    if [[ -n "${VERSION_ARG:-}" && "${VERSION_ARG#v}" != "$VERSION" ]]; then
+      die "Requested version ${VERSION_ARG} does not match FORK_VERSION ${FORK_VERSION}."
+    fi
+  elif git rev-parse --git-dir >/dev/null 2>&1; then
     if [[ -n "${VERSION_ARG:-}" ]]; then
       local clean_ver="${VERSION_ARG#v}"
 
@@ -617,8 +624,7 @@ package_binary() {
   write_desktop_file "$stage"
   write_maintainer_scripts "$debian_dir"
 
-  # x64 and arm64 were verified end to end: every shipped native in the publish output tops out
-  # at glibc 2.28 (the SQLite library).
+  # Match the glibc baseline verified by the fork's release checks.
   local libc6_minimum="2.34"
 
   extra_depends="libc6 (>= ${libc6_minimum}), fontconfig (>= 2.13.1), desktop-file-utils (>= 0.26), xdg-utils (>= 1.1.3), coreutils (>= 8.32), bash (>= 5.1), libfreetype6 (>= 2.11)"

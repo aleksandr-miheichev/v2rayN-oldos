@@ -9,7 +9,7 @@
 # and its .sig are uploaded by two different steps, so finalize-release.yml
 # demands <name>.sig for every entry here except manifest.json and the key.
 #
-# LoongArch and riscv64 are deliberately absent -- this fork does not build them.
+# Linux release packages are limited to x64 and arm64.
 
 manifest.json
 v2rayN-public-key.asc

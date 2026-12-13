@@ -1,14 +1,9 @@
 name: pull request ABI check
 # Part of this fork's release pipeline; the product branch is oldos.
 
-# The native SQLite library is the single dependency that decides whether this
-# fork still runs on the systems it exists for. A version bump can raise its
-# glibc baseline without changing a line of source, which is exactly how
-# upstream lost Ubuntu 22.04, Debian 12 and RHEL 9.
-#
-# The library ships inside the NuGet package, so a restore is enough to inspect
-# it. There is no need to build and package the application to answer the only
-# question that matters here.
+# A dependency update can raise the native libraries' glibc requirement even
+# when the application source stays the same. Restore the NuGet packages to
+# check their native libraries against the fork's Linux baseline.
 
 on:
   pull_request:
@@ -16,6 +11,7 @@ on:
       - 'v2rayN/Directory.Packages.props'
       - 'v2rayN/Directory.Build.targets'
       - 'v2rayN/**/*.csproj'
+      - 'global.json'
       - 'scripts/fork/check-abi-baseline.sh'
   workflow_dispatch:
 

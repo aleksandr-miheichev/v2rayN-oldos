@@ -11,7 +11,8 @@ An independent WebUI or other HTTP client manages its own hosting and configurat
 
 ## Start the API
 
-Linux x64 and ARM64 native installs and app-only updates require **glibc 2.39 or later**.
+The fork's release checks start the x64 full-install ZIP on Debian 12, Ubuntu 22.04 and
+Rocky Linux 9 and check its native libraries against the glibc 2.34 baseline.
 
 For a native install, unpack the API release ZIP and start the executable from its install
 directory:
@@ -140,7 +141,7 @@ Requires the .NET 10 SDK. No Node.js or npm is used by the Backend build, tests,
 Containerfile, or API release packaging.
 
 ```sh
-bash Scripts/publish-native.sh linux-x64   # also linux-arm64 / linux-riscv64 / linux-loongarch64
+bash Scripts/publish-native.sh linux-x64   # or linux-arm64
 bash Scripts/verify.sh
 ```
 
@@ -151,7 +152,7 @@ rollback and invalid-executable rejection. Integration tests live under `Tests/I
 the Windows smoke: `Test-Windows.ps1 -Mode startup|update`). The independent `build-WebAPI.yml`
 workflow runs these checks, Windows x64/ARM64 build/startup smoke (the self-update
 replacement/rollback smoke stays on win-x64), native Linux builds, and Linux container builds on
-relevant PRs and pushes to `master`; it can also be dispatched manually or called by a release
+relevant PRs to `oldos` and pushes to `patches`. It can also be dispatched manually or called by a release
 workflow. Fork releases include Linux x64/ARM64 and Windows x64/ARM64 packages;
 Linux containers are built for amd64 and arm64.
 
@@ -232,8 +233,8 @@ WebAPI assets, then sign and upload them through the existing `upload-sign.yml` 
 uses the repository GPG key, so a fork that runs this flow publishes with its own
 `GPG_PRIVATE_KEY` secret. `build-WebAPI.yml` can also be dispatched with a tag for package-only
 verification. Web release orchestration and artifact names are RID-based, separately from
-containers and Desktop workflows. The fork publishes Linux x64/ARM64 and Windows x64/ARM64;
-the upstream RISC-V and LoongArch job definitions remain disabled. Windows containers are not built.
+containers and Desktop workflows. The fork publishes Linux x64/ARM64 and Windows x64/ARM64.
+The container builds target Linux amd64 and arm64.
 
 The API self-update channel defaults to `aleksandr-miheichev/v2rayN-oldos`; explicit
 `WebRepository`/`V2RAYN_WEB_REPOSITORY` build overrides remain available. Release manifests accept

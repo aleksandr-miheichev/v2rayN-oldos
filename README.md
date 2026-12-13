@@ -16,13 +16,11 @@ unchanged in behaviour; the difference is that these builds keep working on syst
 | Debian | 12 and newer |
 | RHEL, Rocky, AlmaLinux | 9 and newer |
 | macOS | 13.6 and newer |
-| Windows | 10 and newer, x64 and arm64 |
+| Windows | 10 and newer, x64, arm64 and x86 |
 
-**Why this exists.** Upstream releases from 7.23.2 onwards stopped installing on Ubuntu 22.04, Debian 12 and
-RHEL 9. Two independent causes: the native SQLite library began requiring `GLIBC_2.38` and the relative
-relocations ABI tag, and the package metadata began demanding `glibc >= 2.39`. Upstream
-[declined](https://github.com/2dust/v2rayN/pull/9832) to keep supporting older systems. This fork restores both:
-it uses a SQLite build with a `GLIBC_2.34` baseline and declares dependency floors those distributions can meet.
+**Why this exists.** Starting with 7.23.2, upstream packages raised their Linux library requirements above
+what Ubuntu 22.04, Debian 12 and RHEL 9 provided. This fork declares package dependencies those systems can
+satisfy and checks the shipped binaries against glibc 2.34. The current build uses upstream's SQLite package.
 
 **How it is kept current.** Every upstream commit is pulled in automatically and a release is published without
 waiting for upstream to cut one. No release is published unless its packages have been installed and the
@@ -47,11 +45,13 @@ On macOS, open the `.dmg` and drag the application to Applications; the build is
 launch either right-click → Open, or clear the quarantine flag: `xattr -rd com.apple.quarantine /Applications/v2rayN.app`.
 On Windows, unpack the zip anywhere and run `v2rayN.exe`.
 
-**Published packages.** Linux desktop packages are available for x64 and arm64. The fork also publishes
-macOS DMG and ZIP packages and Windows ZIP packages. Headless WebAPI full-install and app-only update ZIPs are available for Windows
-and Linux, x64 and arm64. See the [WebAPI guide](v2rayN/v2rayN.WebAPI/README.md) for setup and runtime dependencies.
+**Published packages.** The fork publishes Linux desktop DEB, RPM and ZIP packages and macOS DMG and ZIP
+packages for x64 and arm64. Windows desktop ZIPs are available for x64, arm64 and x86. Headless WebAPI
+full-install and app-only update ZIPs are available for Windows and Linux on x64 and arm64.
+See the [WebAPI guide](v2rayN/v2rayN.WebAPI/README.md) for setup and runtime dependencies.
 
-**Verifying a download.** Each file has a `.sig` beside it, and every release includes `v2rayN-public-key.asc`:
+**Verifying a download.** Releases include detached `.sig` files for the packages and WebAPI update manifest.
+Import the public key from `v2rayN-public-key.asc` and verify the downloaded package.
 
 ```bash
 gpg --import v2rayN-public-key.asc
