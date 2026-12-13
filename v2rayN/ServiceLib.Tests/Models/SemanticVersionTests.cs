@@ -56,15 +56,21 @@ public class SemanticVersionTests
     }
 
     [Test]
-    public async Task UnparsableVersion_ShouldFallBackToZero()
+    [Arguments("7.24.x")]
+    [Arguments("7.24.x.5")]
+    [Arguments("7.24.6.x")]
+    public async Task ParseOrZero_ShouldReturnZeroForMalformedVersion(string version)
     {
-        // No dash in the input: a "-label" suffix parses as a pre-release and
-        // survives the fallback, so it would not compare equal to 0.0.0.
-        await new SemanticVersion("7.24.x").Should().BeEqualTo(new SemanticVersion(0, 0, 0));
+        await SemanticVersion.ParseOrZero(version).Should().BeEqualTo(new SemanticVersion(0, 0, 0));
+    }
 
-        // The fallback does not reset the revision: it stays zero only because
-        // the revision is parsed after every other component.
-        await new SemanticVersion("7.24.x.5").Should().BeEqualTo(new SemanticVersion(0, 0, 0));
+    [Test]
+    public async Task TryParse_ShouldRejectNonNumericRevision()
+    {
+        var parsed = SemanticVersion.TryParse("7.24.6.x", out var result);
+
+        await parsed.Should().BeFalse();
+        await result.Should().BeNull();
     }
 
     [Test]
