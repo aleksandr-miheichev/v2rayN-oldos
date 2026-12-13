@@ -7,8 +7,7 @@
 [![Upstream](https://img.shields.io/badge/upstream-2dust%2Fv2rayN-blue?logo=github)](https://github.com/2dust/v2rayN)
 [![License](https://img.shields.io/badge/license-GPL--3.0-green)](LICENSE)
 
-This is an unofficial build of [2dust/v2rayN](https://github.com/2dust/v2rayN). The application is upstream's,
-unchanged in behaviour; the difference is that these builds keep working on systems upstream no longer supports.
+This unofficial build packages [2dust/v2rayN](https://github.com/2dust/v2rayN) for older systems.
 
 | | Supported here |
 | --- | --- |
@@ -20,17 +19,15 @@ unchanged in behaviour; the difference is that these builds keep working on syst
 
 **Why this exists.** Starting with 7.23.2, upstream packages raised their Linux library requirements above
 what Ubuntu 22.04, Debian 12 and RHEL 9 provided. This fork declares package dependencies those systems can
-satisfy and checks the shipped binaries against glibc 2.34. The current build uses upstream's SQLite package.
+satisfy. The build uses the official SQLite NuGet package.
 
-**How it is kept current.** Every upstream commit is pulled in automatically and a release is published without
-waiting for upstream to cut one. No release is published unless its packages have been installed and the
-application has been started on Ubuntu 22.04, Debian 12 and Rocky Linux 9, unless every shipped binary stays
-within the `GLIBC_2.34` baseline, and unless the macOS application launches and its native libraries load on
-macOS 15, with the application's deployment floor kept at 13.6. Runtime checks on macOS 13.6 and 14 are
-unavailable in hosted CI. Release notes are generated from the
-commits that actually landed, and list changes that produced no commit at all — a dependency resolving to a new
-version, a rebuilt native library. A failed release files an issue against this repository by itself, with the
-failing job's own error messages in the body.
+**Release checks.** CI checks the amd64 DEB against the glibc 2.34 baseline and exercises installation and
+startup of the x64 packages on Ubuntu 22.04, Debian 12 and Rocky Linux 9. On Debian 12 the GUI must stay
+up for the 60-second check and create a fresh, nonempty SQLite database. The macOS 15 checks exercise native
+library loading and GUI startup. The macOS packages target a deployment floor of 13.6.
+
+**How it is kept current.** The fork syncs upstream commits and builds its own releases. Release notes
+include source changes and resolved dependency changes. Failed release jobs open an issue with the error output.
 
 **Installing.**
 
