@@ -1,21 +1,14 @@
 name: verify compatibility with older systems
 # Part of this fork's release pipeline; the product branch is oldos.
 
-# Release gate. Nothing is uploaded to a release until every job here is green,
-# because a broken artifact that is already public cannot be un-published.
-#
-# Three independent things are proven:
-#   1. the managed code still builds and its unit tests pass;
-#   2. no shipped binary declares a glibc requirement above the promised
-#      baseline (catches a regression before anything is executed);
-#   3. the real package installs and the real application starts on the oldest
-#      systems this fork supports, resolved by those systems' own loaders.
+# Linux release checks cover managed unit tests, the glibc compatibility of
+# the amd64 DEB and installation and startup checks of the x64 packages.
 
 on:
   workflow_call:
     inputs:
       glibc_baseline:
-        description: Highest glibc symbol version any shipped binary may require.
+        description: Highest glibc symbol version accepted in the amd64 DEB.
         required: false
         type: string
         default: '2.34'
