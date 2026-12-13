@@ -1,0 +1,61 @@
+name: pull request ABI check
+# Part of this fork's release pipeline; the product branch is oldos.
+
+# A dependency update can raise the native libraries' glibc requirement even
+# when the application source stays the same. Restore the NuGet packages to
+# check their native libraries against the fork's Linux baseline.
+
+on:
+  pull_request:
+    paths:
+      - 'v2rayN/Directory.Packages.props'
+      - 'v2rayN/Directory.Build.targets'
+      - 'v2rayN/**/*.csproj'
+      - 'global.json'
+      - 'scripts/fork/check-abi-baseline.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  abi:
+    name: native dependencies stay within the baseline
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with: { fetch-depth: '1' }
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        # Share the exact published SDK used by builds and release verification.
+        with: { global-json-file: global.json }
+
+      - name: Restore
+        run: dotnet restore v2rayN/ServiceLib/ServiceLib.csproj
+
+      - name: Collect the native assets that would ship
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p native
+          # Only the Linux runtime identifiers this fork publishes; the ABI
+          # baseline is meaningless for the Windows and macOS assets.
+          found=0
+          while IFS= read -r -d '' lib; do
+            case "$lib" in
+              */runtimes/linux-x64/*|*/runtimes/linux-arm64/*) ;;
+              *) continue ;;
+            esac
+            target="native/$(echo "$lib" | sed 's|.*/runtimes/||; s|/|_|g')"
+            cp "$lib" "$target"
+            found=$((found + 1))
+          done < <(find ~/.nuget/packages -type f -name '*.so' -print0)
+          echo "Collected $found native libraries."
+          [[ "$found" -gt 0 ]] || { echo "No Linux native assets were restored."; exit 1; }
+
+      - name: Check the glibc baseline
+        run: |
+          chmod 755 scripts/fork/check-abi-baseline.sh
+          ./scripts/fork/check-abi-baseline.sh native 2.34

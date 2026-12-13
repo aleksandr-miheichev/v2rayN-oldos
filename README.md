@@ -1,3 +1,65 @@
+# v2rayN-oldos
+
+### The same v2rayN, still running on the operating systems upstream dropped
+
+[![Release](https://img.shields.io/github/v/release/aleksandr-miheichev/v2rayN-oldos?logo=github&label=Release)](https://github.com/aleksandr-miheichev/v2rayN-oldos/releases)
+[![Downloads](https://img.shields.io/github/downloads/aleksandr-miheichev/v2rayN-oldos/total?logo=github&label=Downloads)](https://github.com/aleksandr-miheichev/v2rayN-oldos/releases)
+[![Upstream](https://img.shields.io/badge/upstream-2dust%2Fv2rayN-blue?logo=github)](https://github.com/2dust/v2rayN)
+[![License](https://img.shields.io/badge/license-GPL--3.0-green)](LICENSE)
+
+This unofficial build packages [2dust/v2rayN](https://github.com/2dust/v2rayN) for older systems.
+
+| | Supported here |
+| --- | --- |
+| Ubuntu | 22.04 and newer |
+| Debian | 12 and newer |
+| RHEL, Rocky, AlmaLinux | 9 and newer |
+| macOS | 13.6 and newer |
+| Windows | 10 and newer, x64, arm64 and x86 |
+
+**Why this exists.** Starting with 7.23.2, upstream packages raised their Linux library requirements above
+what Ubuntu 22.04, Debian 12 and RHEL 9 provided. This fork declares package dependencies those systems can
+satisfy. The build uses the official SQLite NuGet package.
+
+**Release checks.** CI checks the amd64 DEB against the glibc 2.34 baseline and exercises installation and
+startup of the x64 packages on Ubuntu 22.04, Debian 12 and Rocky Linux 9. On Debian 12 the GUI must stay
+up for the 60-second check and create a fresh, nonempty SQLite database. The macOS 15 checks exercise native
+library loading and GUI startup. The macOS packages target a deployment floor of 13.6.
+
+**How it is kept current.** The fork syncs upstream commits and builds its own releases. Release notes
+include source changes and resolved dependency changes. Failed release jobs open an issue with the error output.
+
+**Installing.**
+
+```bash
+# Ubuntu / Debian
+sudo apt install ./v2rayN-linux-64.deb
+# RHEL / Rocky / AlmaLinux
+sudo dnf install ./v2rayN-linux-rhel-64.rpm
+```
+
+On macOS, open the `.dmg` and drag the application to Applications; the build is not notarized, so on first
+launch either right-click → Open, or clear the quarantine flag: `xattr -rd com.apple.quarantine /Applications/v2rayN.app`.
+On Windows, unpack the zip anywhere and run `v2rayN.exe`.
+
+**Published packages.** The fork publishes Linux desktop DEB, RPM and ZIP packages and macOS DMG and ZIP
+packages for x64 and arm64. Windows desktop ZIPs are available for x64, arm64 and x86. Headless WebAPI
+full-install and app-only update ZIPs are available for Windows and Linux on x64 and arm64.
+See the [WebAPI guide](v2rayN/v2rayN.WebAPI/README.md) for setup and runtime dependencies.
+
+**Verifying a download.** Releases include detached `.sig` files for the packages and WebAPI update manifest.
+Import the public key from `v2rayN-public-key.asc` and verify the downloaded package.
+
+```bash
+gpg --import v2rayN-public-key.asc
+gpg --verify v2rayN-linux-64.deb.sig v2rayN-linux-64.deb
+```
+
+Bugs in the application itself belong [upstream](https://github.com/2dust/v2rayN/issues). Use this repository's
+issues for problems with these builds: packaging, compatibility with older systems, releases and signatures.
+
+---
+
 # v2rayN
 
 ### A GUI client for Windows, Linux and macOS. Support [Xray](https://github.com/XTLS/Xray-core) and [sing-box](https://github.com/SagerNet/sing-box) and [others](https://github.com/2dust/v2rayN/wiki/List-of-supported-cores)
