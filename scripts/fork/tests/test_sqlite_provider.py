@@ -5,67 +5,108 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[3]
-REPOBOT = "Repobot.SQLite.Unofficial"
-SOURCEGEAR = "SourceGear.sqlite3"
 SQLITE = "SQLite"
 
 
 @unittest.skipUnless(shutil.which("dotnet"), "the pinned .NET SDK is required")
-class LegacySqliteProviderTests(unittest.TestCase):
-    def evaluate(self, project_name, *references):
-        with tempfile.TemporaryDirectory() as temp:
-            directory = Path(temp)
-            shutil.copyfile(ROOT / "v2rayN/Directory.Build.targets", directory / "Directory.Build.targets")
-            (directory / "Directory.Packages.props").write_text(
-                f"""<Project>
-  <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+class SqliteProviderTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        shutil.copyfile(ROOT / "v2rayN/Directory.Build.targets", self.directory / "Directory.Build.targets")
+
+    def declare_upstream_pin(self, version):
+        item = f'<PackageVersion Include="{SQLITE}" Version="{version}" />' if version else ""
+        (self.directory / "Directory.Packages.props").write_text(
+            f"""<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="{REPOBOT}" Version="9.0.0" />
-    <PackageVersion Include="{SOURCEGEAR}" Version="9.0.1" />
-    <PackageVersion Include="{SQLITE}" Version="9.0.2" />
+    {item}
   </ItemGroup>
 </Project>""",
-                encoding="utf-8",
-            )
-            items = "".join(f'<PackageReference Include="{name}" />' for name in references)
-            project = directory / f"{project_name}.csproj"
-            project.write_text(
-                '<Project Sdk="Microsoft.NET.Sdk">'
-                '<PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>'
-                f"<ItemGroup>{items}</ItemGroup></Project>",
-                encoding="utf-8",
-            )
-            run = subprocess.run(
-                ["dotnet", "msbuild", str(project), "-nologo", "-getItem:PackageReference,PackageVersion"],
-                cwd=ROOT,
-                text=True,
-                encoding="utf-8",
-                capture_output=True,
-                timeout=45,
-            )
+            encoding="utf-8",
+        )
+
+    def create_project(self, name, items=""):
+        directory = self.directory / name
+        directory.mkdir(exist_ok=True)
+        project = directory / f"{name}.csproj"
+        project.write_text(
+            '<Project Sdk="Microsoft.NET.Sdk">'
+            '<PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>'
+            f"<ItemGroup>{items}</ItemGroup></Project>",
+            encoding="utf-8",
+        )
+        return project
+
+    def evaluate(self, project):
+        run = subprocess.run(
+            ["dotnet", "msbuild", str(project), "-nologo", "-getItem:PackageReference,PackageVersion"],
+            cwd=ROOT,
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            timeout=45,
+        )
         self.assertEqual(0, run.returncode, run.stdout + run.stderr)
         evaluated = json.loads(run.stdout)["Items"]
         return [item["Identity"] for item in evaluated["PackageReference"]], evaluated["PackageVersion"]
 
-    def test_replaces_the_upstream_provider_and_pins_a_single_version(self):
-        for references in ((REPOBOT,), (REPOBOT, SOURCEGEAR)):
-            with self.subTest(references=references):
-                packages, versions = self.evaluate("ServiceLib", *references)
-                self.assertEqual([SOURCEGEAR], packages)
-                self.assertEqual(
-                    ["3.53.4"],
-                    [item["Version"] for item in versions if item["Identity"] == SOURCEGEAR],
-                )
+    def test_service_lib_upgrades_the_upstream_pin_to_3_55_0(self):
+        self.declare_upstream_pin("3.54.1")
+        service_lib = self.create_project("ServiceLib", f'<PackageReference Include="{SQLITE}" />')
+        packages, versions = self.evaluate(service_lib)
+        self.assertEqual([SQLITE], packages)
+        self.assertEqual(["3.55.0"], [item["Version"] for item in versions if item["Identity"] == SQLITE])
 
-    def test_leaves_other_projects_and_other_provider_choices_alone(self):
-        cases = (("Other", REPOBOT, "9.0.0"), ("ServiceLib", SOURCEGEAR, "9.0.1"), ("ServiceLib", SQLITE, "9.0.2"))
-        for project, provider, version in cases:
-            with self.subTest(project=project, provider=provider):
-                packages, versions = self.evaluate(project, provider)
-                self.assertEqual([provider], packages)
-                self.assertEqual([version], [item["Version"] for item in versions if item["Identity"] == provider])
+    def test_leaves_newer_upstream_pins_alone(self):
+        for sqlite_version in ("3.55.0", "3.55.1", "3.56.0"):
+            with self.subTest(sqlite_version=sqlite_version):
+                self.declare_upstream_pin(sqlite_version)
+                service_lib = self.create_project("ServiceLib", f'<PackageReference Include="{SQLITE}" />')
+                packages, versions = self.evaluate(service_lib)
+                self.assertEqual([SQLITE], packages)
+                self.assertEqual([sqlite_version], [item["Version"] for item in versions if item["Identity"] == SQLITE])
+
+    def test_does_not_add_a_package_reference_to_unrelated_projects(self):
+        self.declare_upstream_pin("3.54.1")
+        packages, _ = self.evaluate(self.create_project("Other"))
+        self.assertEqual([], packages)
+
+    def test_transitive_consumer_restores_the_new_sqlite_package(self):
+        self.declare_upstream_pin("3.54.1")
+        self.create_project("ServiceLib", f'<PackageReference Include="{SQLITE}" />')
+        consumer = self.create_project("Consumer", '<ProjectReference Include="../ServiceLib/ServiceLib.csproj" />')
+        feed = self.directory / "feed"
+        feed.mkdir()
+        for version in ("3.54.1", "3.55.0"):
+            with ZipFile(feed / f"{SQLITE}.{version}.nupkg", "w") as package:
+                package.writestr(
+                    f"{SQLITE}.nuspec",
+                    f"<package><metadata><id>{SQLITE}</id><version>{version}</version>"
+                    "<authors>Test</authors><description>Offline test package</description></metadata></package>",
+                )
+                package.writestr("lib/net10.0/_._", "")
+        run = subprocess.run(
+            ["dotnet", "restore", str(consumer), "--source", str(feed),
+             "--packages", str(self.directory / "packages"), "-p:NuGetAudit=false"],
+            cwd=ROOT,
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            timeout=90,
+        )
+        self.assertEqual(0, run.returncode, run.stdout + run.stderr)
+        assets = json.loads((consumer.parent / "obj/project.assets.json").read_text(encoding="utf-8"))
+        packages = [name for name, details in assets["libraries"].items() if details["type"] == "package"]
+        self.assertEqual(["SQLite/3.55.0"], packages)
 
 
 if __name__ == "__main__":
