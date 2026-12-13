@@ -17,7 +17,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 jobs:
   abi:
@@ -60,20 +59,3 @@ jobs:
         run: |
           chmod 755 scripts/fork/check-abi-baseline.sh
           ./scripts/fork/check-abi-baseline.sh native 2.34
-
-  auto-merge:
-    name: merge the dependency update
-    needs: abi
-    if: github.actor == 'dependabot[bot]'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
-    steps:
-      # The update is reviewed by the check above rather than by a human: it is
-      # a single allow-listed package, and the property that matters about it is
-      # machine-checkable.
-      - name: Enable auto-merge
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh pr merge --auto --rebase '${{ github.event.pull_request.html_url }}'

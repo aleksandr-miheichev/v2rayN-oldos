@@ -7,20 +7,10 @@ version: 2
 # here as well, two sources would be editing the same lines and nearly every
 # upstream dependency bump would land as a rebase conflict.
 #
-# The fork owns the SourceGear.sqlite3 pin used when replacing the legacy
-# Repobot provider. The current upstream SQLite package and its updates arrive
-# through upstream sync. The ABI guard checks dependency updates against the
-# fork's Linux compatibility floor.
 updates:
   - package-ecosystem: "nuget"
     directory: "/v2rayN"
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 3
-    allow:
-      - dependency-name: "SourceGear.sqlite3"
-    commit-message:
-      prefix: "chore(deps)"
-    labels:
-      - "dependencies"
+    open-pull-requests-limit: 0
