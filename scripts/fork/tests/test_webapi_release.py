@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -583,6 +585,61 @@ class NativePackageWorkflow(ShellFixture):
                 self.assertEqual(result.stderr, "")
                 self.assertEqual((self.work / "arguments").read_text().splitlines(),
                                  ["--buildfrom", "3", "--arch", "all"])
+
+
+class DebianStartupGate(ShellFixture):
+    def run_startup(self, rc: int, database: str, *, system: str = "debian:12") -> subprocess.CompletedProcess[str]:
+        startup_step = workflow_step("verify-compat.yml", "deb-install", name="Start the application headless")
+        startup_step = startup_step.replace("/tmp/v2rayn.log", '"$FIXTURE_LOG"')
+        stubs = r'''
+timeout() {
+  case "$DATABASE" in
+    fresh) cp "$DATABASE_FIXTURE" "$DEBIAN_DB_PATH" ;;
+    empty) : > "$DEBIAN_DB_PATH" ;;
+  esac
+  return "$STARTUP_EXIT"
+}
+find() {
+  if [[ -e "$DEBIAN_DB_PATH" ]]; then printf '%s\n' "$DEBIAN_DB_PATH"; fi
+}
+'''
+        with tempfile.TemporaryDirectory(dir=self.work) as directory:
+            trial = Path(directory)
+            database_fixture = trial / "fixture.db"
+            with closing(sqlite3.connect(database_fixture)) as connection:
+                connection.execute("CREATE TABLE profiles (id INTEGER PRIMARY KEY)")
+                connection.commit()
+            database_path = trial / "guiNDB.db"
+            if database == "preexisting":
+                shutil.copyfile(database_fixture, database_path)
+            return self.shell(stubs + startup_step, {
+                "SYSTEM": system, "DEBIAN_DB_PATH": database_path.as_posix(),
+                "DATABASE": database, "DATABASE_FIXTURE": database_fixture.as_posix(),
+                "STARTUP_EXIT": str(rc), "FIXTURE_LOG": (trial / "app.log").as_posix(),
+            })
+
+    def test_debian_requires_the_application_to_survive_the_timeout(self) -> None:
+        result = self.run_startup(0, "fresh")
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_debian_requires_a_nonempty_database(self) -> None:
+        for database in ("missing", "empty"):
+            with self.subTest(database=database):
+                result = self.run_startup(124, database)
+                self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_debian_rejects_a_database_present_before_launch(self) -> None:
+        result = self.run_startup(124, "preexisting")
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertNotIn("exit code:", result.stdout)
+
+    def test_debian_accepts_a_full_startup_with_a_new_database(self) -> None:
+        result = self.run_startup(124, "fresh")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_ubuntu_retains_its_existing_startup_check(self) -> None:
+        result = self.run_startup(124, "missing", system="ubuntu:22.04")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
 
 @unittest.skipUnless(shutil.which("dpkg-deb") and shutil.which("dpkg-architecture"),

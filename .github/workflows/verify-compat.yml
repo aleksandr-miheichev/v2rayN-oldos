@@ -171,8 +171,14 @@ jobs:
         shell: bash
         env:
           SYSTEM: ${{ matrix.image }}
+          DEBIAN_DB_PATH: /opt/v2rayN/guiConfigs/guiNDB.db
         run: |
           set -uo pipefail
+          if [[ "$SYSTEM" == debian:12 && ( -e "$DEBIAN_DB_PATH" || -L "$DEBIAN_DB_PATH" ) ]]; then
+            echo "::error::an application database already exists at ${DEBIAN_DB_PATH} on ${SYSTEM}"
+            exit 1
+          fi
+
           # The runner already runs this shell with -e, so the exit status has
           # to be captured with || rather than read afterwards from $?.
           rc=0
@@ -184,6 +190,19 @@ jobs:
           if grep -qiE 'GLIBC_|GLIBCXX_|CXXABI_|DllNotFoundException|Unable to load shared library|e_sqlite3' /tmp/v2rayn.log; then
             echo "::error::${SYSTEM} cannot load the shipped native libraries"
             exit 1
+          fi
+
+          if [[ "$SYSTEM" == debian:12 ]]; then
+            if [[ "$rc" -ne 124 ]]; then
+              echo "::error::the application exited with ${rc} before completing the startup check on ${SYSTEM}"
+              exit 1
+            fi
+            if [[ ! -f "$DEBIAN_DB_PATH" || ! -s "$DEBIAN_DB_PATH" || -L "$DEBIAN_DB_PATH" ]]; then
+              echo "::error::the application did not create a nonempty SQLite database at ${DEBIAN_DB_PATH} on ${SYSTEM}"
+              exit 1
+            fi
+            echo "SQLite database created at ${DEBIAN_DB_PATH} after the full startup check on ${SYSTEM}."
+            exit 0
           fi
 
           # Direct evidence that the native SQLite library was loaded and used:
