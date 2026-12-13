@@ -18,6 +18,7 @@ jobs:
     if: inputs.release_tag != ''
     runs-on: windows-latest
     env:
+      FORK_VERSION: ${{ inputs.release_tag }}
       # Pin official x86 releases: a moving x64 bundle can report a version
       # that has no corresponding upstream release tag (issue #35).
       XRAY_VERSION: '26.10.21'

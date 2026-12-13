@@ -486,6 +486,24 @@ class PackageZipIdentity(ShellFixture):
         self.assertEqual(values["final_package_file"], "v2rayN-windows-arm64-desktop-aot.zip")
         self.assertEqual(values["build_artifact_name"], "arm64-aot")
 
+    @unittest.skipUnless(shutil.which("dotnet"), "the pinned .NET SDK is required")
+    def test_windows_x86_matrix_stamps_the_release_tag_in_both_flavors(self) -> None:
+        workflow = yaml.safe_load((ROOT / ".github/workflows/build-windows-x86.yml").read_text(encoding="utf-8"))
+        job = workflow["jobs"]["package-x86"]
+        release_tag = "8.0.5.42"
+        fork_version = job.get("env", {}).get("FORK_VERSION", "").replace("${{ inputs.release_tag }}", release_tag)
+        for build in job["strategy"]["matrix"]["include"]:
+            with self.subTest(flavor=build["flavor"]):
+                result = subprocess.run(
+                    ["dotnet", "msbuild", build["project"], "-nologo", "-getProperty:AssemblyVersion,FileVersion",
+                     "-p:RuntimeIdentifier=win-x86", "-p:SelfContained=true", "-p:EnableWindowsTargeting=true"],
+                    cwd=ROOT, env=dict(os.environ, FORK_VERSION=fork_version),
+                    capture_output=True, text=True, encoding="utf-8", timeout=60,
+                )
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertEqual({"AssemblyVersion": release_tag, "FileVersion": release_tag},
+                                 json.loads(result.stdout)["Properties"])
+
 
 class NativePackageVersionResolution(ShellFixture):
     def resolve(self, packager: str, fork_version: str, requested: str = "") -> subprocess.CompletedProcess[str]:
