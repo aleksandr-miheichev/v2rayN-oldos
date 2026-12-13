@@ -494,17 +494,21 @@ class PackageZipIdentity(ShellFixture):
         job = workflow["jobs"]["package-x86"]
         release_tag = "8.0.5.42"
         fork_version = job.get("env", {}).get("FORK_VERSION", "").replace("${{ inputs.release_tag }}", release_tag)
-        for build in job["strategy"]["matrix"]["include"]:
+        matrix = job["strategy"]["matrix"]["include"]
+        self.assertCountEqual([build["flavor"] for build in matrix], ["wpf", "desktop"])
+        for build in matrix:
             with self.subTest(flavor=build["flavor"]):
+                properties_file = self.work / f"{build['flavor']}-properties.json"
                 result = subprocess.run(
                     ["dotnet", "msbuild", build["project"], "-nologo", "-getProperty:AssemblyVersion,FileVersion",
+                     f"-getResultOutputFile:{properties_file}",
                      "-p:RuntimeIdentifier=win-x86", "-p:SelfContained=true", "-p:EnableWindowsTargeting=true"],
                     cwd=ROOT, env=dict(os.environ, FORK_VERSION=fork_version),
                     capture_output=True, text=True, encoding="utf-8", timeout=60,
                 )
                 self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-                self.assertEqual({"AssemblyVersion": release_tag, "FileVersion": release_tag},
-                                 json.loads(result.stdout)["Properties"])
+                properties = json.loads(properties_file.read_text(encoding="utf-8-sig"))["Properties"]
+                self.assertEqual({"AssemblyVersion": release_tag, "FileVersion": release_tag}, properties)
 
 
 class NativePackageVersionResolution(ShellFixture):

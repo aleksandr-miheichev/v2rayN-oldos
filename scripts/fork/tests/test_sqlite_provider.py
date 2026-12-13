@@ -47,16 +47,19 @@ class SqliteProviderTests(unittest.TestCase):
         return project
 
     def evaluate(self, project):
-        run = subprocess.run(
-            ["dotnet", "msbuild", str(project), "-nologo", "-getItem:PackageReference,PackageVersion"],
-            cwd=ROOT,
-            text=True,
-            encoding="utf-8",
-            capture_output=True,
-            timeout=45,
-        )
-        self.assertEqual(0, run.returncode, run.stdout + run.stderr)
-        evaluated = json.loads(run.stdout)["Items"]
+        with tempfile.TemporaryDirectory(dir=self.directory) as directory:
+            items_file = Path(directory) / "items.json"
+            run = subprocess.run(
+                ["dotnet", "msbuild", str(project), "-nologo", "-getItem:PackageReference,PackageVersion",
+                 f"-getResultOutputFile:{items_file}"],
+                cwd=ROOT,
+                text=True,
+                encoding="utf-8",
+                capture_output=True,
+                timeout=45,
+            )
+            self.assertEqual(0, run.returncode, run.stdout + run.stderr)
+            evaluated = json.loads(items_file.read_text(encoding="utf-8-sig"))["Items"]
         return [item["Identity"] for item in evaluated["PackageReference"]], evaluated["PackageVersion"]
 
     def test_service_lib_upgrades_the_upstream_pin_to_3_55_0(self):
