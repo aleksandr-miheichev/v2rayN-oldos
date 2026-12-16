@@ -25,9 +25,4 @@
     <InformationalVersion>$(FORK_VERSION)</InformationalVersion>
   </PropertyGroup>
 
-  <!-- Keep the central SQLite pin consistent for ServiceLib and its consumers. -->
-  <ItemGroup Condition="'@(PackageVersion->WithMetadataValue('Identity', 'SQLite')->WithMetadataValue('Version', '3.54.1'))' != ''">
-    <PackageVersion Update="SQLite" Version="3.55.0" />
-  </ItemGroup>
-
 </Project>
