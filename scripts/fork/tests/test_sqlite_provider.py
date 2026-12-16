@@ -1,4 +1,4 @@
-"""Check the fork's SQLite override using evaluated MSBuild items."""
+"""Verify the fork's build targets leave upstream's SQLite package pin intact."""
 import json
 import shutil
 import subprocess
@@ -62,14 +62,7 @@ class SqliteProviderTests(unittest.TestCase):
             evaluated = json.loads(items_file.read_text(encoding="utf-8-sig"))["Items"]
         return [item["Identity"] for item in evaluated["PackageReference"]], evaluated["PackageVersion"]
 
-    def test_service_lib_upgrades_the_upstream_pin_to_3_55_0(self):
-        self.declare_upstream_pin("3.54.1")
-        service_lib = self.create_project("ServiceLib", f'<PackageReference Include="{SQLITE}" />')
-        packages, versions = self.evaluate(service_lib)
-        self.assertEqual([SQLITE], packages)
-        self.assertEqual(["3.55.0"], [item["Version"] for item in versions if item["Identity"] == SQLITE])
-
-    def test_leaves_newer_upstream_pins_alone(self):
+    def test_leaves_upstream_sqlite_pins_alone(self):
         for sqlite_version in ("3.55.0", "3.55.1", "3.56.0"):
             with self.subTest(sqlite_version=sqlite_version):
                 self.declare_upstream_pin(sqlite_version)
@@ -79,17 +72,17 @@ class SqliteProviderTests(unittest.TestCase):
                 self.assertEqual([sqlite_version], [item["Version"] for item in versions if item["Identity"] == SQLITE])
 
     def test_does_not_add_a_package_reference_to_unrelated_projects(self):
-        self.declare_upstream_pin("3.54.1")
+        self.declare_upstream_pin("3.55.0")
         packages, _ = self.evaluate(self.create_project("Other"))
         self.assertEqual([], packages)
 
-    def test_transitive_consumer_restores_the_new_sqlite_package(self):
-        self.declare_upstream_pin("3.54.1")
+    def test_transitive_consumer_restores_upstream_sqlite_package(self):
+        self.declare_upstream_pin("3.55.0")
         self.create_project("ServiceLib", f'<PackageReference Include="{SQLITE}" />')
         consumer = self.create_project("Consumer", '<ProjectReference Include="../ServiceLib/ServiceLib.csproj" />')
         feed = self.directory / "feed"
         feed.mkdir()
-        for version in ("3.54.1", "3.55.0"):
+        for version in ("3.55.0", "3.55.1"):
             with ZipFile(feed / f"{SQLITE}.{version}.nupkg", "w") as package:
                 package.writestr(
                     f"{SQLITE}.nuspec",
