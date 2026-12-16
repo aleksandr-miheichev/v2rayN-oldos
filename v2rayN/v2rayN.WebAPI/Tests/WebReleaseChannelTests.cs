@@ -1,3 +1,4 @@
+using System.Reflection;
 using v2rayN.WebAPI.Services;
 
 namespace v2rayN.WebAPI.Tests;
@@ -5,13 +6,20 @@ namespace v2rayN.WebAPI.Tests;
 public class WebReleaseChannelTests
 {
     [Test]
-    public async Task OfficialReleaseTagsAreAcceptedAndLegacyWebTagsAreIgnored()
+    public async Task CanonicalThreeAndFourPartReleaseTagsAreAcceptedAndOtherIdentitiesAreIgnored()
     {
-        var accepted = WebReleaseChannel.TryParseReleaseTag("7.25.3", out var version);
-        await accepted.Should().BeTrue();
-        await version.Should().BeEqualTo("7.25.3");
+        foreach (var tag in new[] { "0.0.0", "7.25.3", "0.0.0.0", "7.25.3.1", "7.25.3.10" })
+        {
+            var accepted = WebReleaseChannel.TryParseReleaseTag(tag, out var version);
+            await accepted.Should().BeTrue();
+            await version.Should().BeEqualTo(tag);
+        }
 
-        foreach (var legacy in new[] { "web-v7.25.3-web.1", "7.25.3-web.1", "v7.25.3", "7.25", "7.25.3.1", "", null })
+        foreach (var legacy in new[]
+        {
+            "web-v7.25.3-web.1", "7.25.3-web.1", "7.25.3-dev", "7.25.3.1-dev", "v7.25.3", "v7.25.3.1",
+            "7.25", "7.25.3.1.1", "07.25.3", "7.025.3", "7.25.03", "7.25.3.01", "", null,
+        })
         {
             var parsed = WebReleaseChannel.TryParseReleaseTag(legacy, out var parsedVersion);
             await parsed.Should().BeFalse();
@@ -22,9 +30,13 @@ public class WebReleaseChannelTests
     [Test]
     public async Task ReleaseIndexUrlIsBuiltFromTheBuildRepository()
     {
+        await WebReleaseChannel.BuildReleaseIndexUrl(WebReleaseChannel.DefaultRepository)
+            .Should().BeEqualTo("https://api.github.com/repos/aleksandr-miheichev/v2rayN-oldos/releases?per_page=100");
+        await WebBuildIdentity.Current.Repository.Should().BeEqualTo("aleksandr-miheichev/v2rayN-oldos");
+        await typeof(WebReleaseChannel).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(attribute => attribute.Key == "WebRepository").Value.Should().BeEqualTo("aleksandr-miheichev/v2rayN-oldos");
         await WebReleaseChannel.BuildReleaseIndexUrl("2dust/v2rayN")
             .Should().BeEqualTo("https://api.github.com/repos/2dust/v2rayN/releases?per_page=100");
-        await WebReleaseChannel.DefaultRepository.Should().BeEqualTo("2dust/v2rayN");
 
         var rejected = false;
         try
@@ -36,10 +48,25 @@ public class WebReleaseChannelTests
     }
 
     [Test]
+    public async Task AssemblyVersionsTrackTheWebBuildIdentityWithoutDevelopmentSuffixes()
+    {
+        var assembly = typeof(WebReleaseChannel).Assembly;
+        var buildVersion = assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(attribute => attribute.Key == "WebVersion").Value!;
+        var numeric = Version.Parse(buildVersion.Split('-', 2)[0]);
+        var expected = new Version(numeric.Major, numeric.Minor, numeric.Build, Math.Max(numeric.Revision, 0));
+
+        await assembly.GetName().Version.Should().BeEqualTo(expected);
+        await assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()!.Version.Should().BeEqualTo(expected.ToString());
+        await assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+', 2)[0]
+            .Should().BeEqualTo(buildVersion);
+    }
+
+    [Test]
     public async Task TrustedAssetUrlsMustUseTheBuildRepositoryTagAndAsset()
     {
-        var repository = "2dust/v2rayN";
-        var tag = "7.25.3";
+        var repository = "aleksandr-miheichev/v2rayN-oldos";
+        var tag = "7.25.3.2";
         var asset = "v2rayN-linux-64-WebAPI-update.zip";
         var trusted = $"https://github.com/{repository}/releases/download/{tag}/{asset}";
 
@@ -94,6 +121,17 @@ public class WebReleaseChannelTests
     public async Task SelfUpdateRequiresAReleaseManifestRuntimeIdentifier(string rid, bool supported)
     {
         await WebUpdatePackageStager.IsSupportedRid(rid).Should().BeEqualTo(supported);
+    }
+
+    [Test]
+    public async Task FourPartReleaseUpdatesRequireANewerRevision()
+    {
+        await WebUpdatePackageStager.IsUpdateAvailable("7.25.3.1", "7.25.3.2", allowPrerelease: false).Should().BeTrue();
+        await WebUpdatePackageStager.IsUpdateAvailable("7.25.3.9", "7.25.3.10", allowPrerelease: false).Should().BeTrue();
+        await WebUpdatePackageStager.IsUpdateAvailable("7.25.3.2", "7.25.3.1", allowPrerelease: true).Should().BeFalse();
+        await WebUpdatePackageStager.IsUpdateAvailable("7.25.3.2", "7.25.3.2", allowPrerelease: false).Should().BeFalse();
+        await WebUpdatePackageStager.IsUpdateAvailable("7.25.3.2", "7.25.3.2", allowPrerelease: true).Should().BeFalse();
+        await WebUpdatePackageStager.IsUpdateAvailable("7.25.3.2-dev.1", "7.25.3.2", allowPrerelease: false).Should().BeTrue();
     }
 
     [Test]
