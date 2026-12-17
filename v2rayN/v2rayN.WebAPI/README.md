@@ -258,11 +258,8 @@ The API release provides architecture-specific full-install and app-only update 
 - `WebAPI-update.json` — version, commit, asset names, sizes, and SHA-256 digests for self-update on
   Linux x64/ARM64 and Windows x64/ARM64. Manifest readers skip unrecognized runtime identifiers.
 
-The separate `build-WebAPI-extra.yml` workflow adds Linux RISC-V 64 and LoongArch 64 ZIPs when
-dispatched manually for a release tag. The `v2rayN-linux-riscv64-WebAPI.zip` and
-`v2rayN-linux-loong64-WebAPI.zip` assets are for manual installation. Their `-update.zip` variants
-are for manual app-only updates. RISC-V 64 builds on RISC-V runners with the community .NET SDK.
-LoongArch 64 builds in a QEMU VM with the Loongson SDK. Both build jobs run smoke tests.
+Upstream's separate `build-WebAPI-extra.yml` workflow (Linux RISC-V 64 and LoongArch 64 ZIPs)
+remains disabled in this fork.
 
 For Docker/Podman, the included `Containerfile` builds only the API and Core runtime.
 The Compose example requires a non-empty Management Key.
