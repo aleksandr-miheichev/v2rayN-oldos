@@ -24,14 +24,7 @@ on:
       - 'v2rayN/Directory.Packages.props'
       - 'v2rayN/v2rayN.slnx'
       - 'global.json'
-      - '.github/workflows/build-WebAPI.yml'
-      - '.github/workflows/release-WebAPI.yml'
-      - '.github/workflows/build-all.yml'
-      - '.github/workflows/build-linux.yml'
-      - '.github/workflows/build-windows-x86.yml'
-      - '.github/workflows/upload-sign.yml'
-      - '.github/workflows/verify-WebAPI-compat.yml'
-      - '.github/workflows/verify-compat.yml'
+      - '.github/workflows/**' # scripts/fork/tests runs their steps
       - 'scripts/fork/**'
       - 'scripts/package-debian.sh'
       - 'scripts/package-rhel.sh'
@@ -45,14 +38,7 @@ on:
       - 'v2rayN/Directory.Packages.props'
       - 'v2rayN/v2rayN.slnx'
       - 'global.json'
-      - '.github/workflows/build-WebAPI.yml'
-      - '.github/workflows/release-WebAPI.yml'
-      - '.github/workflows/build-all.yml'
-      - '.github/workflows/build-linux.yml'
-      - '.github/workflows/build-windows-x86.yml'
-      - '.github/workflows/upload-sign.yml'
-      - '.github/workflows/verify-WebAPI-compat.yml'
-      - '.github/workflows/verify-compat.yml'
+      - '.github/workflows/**' # scripts/fork/tests runs their steps
       - 'scripts/fork/**'
       - 'scripts/package-debian.sh'
       - 'scripts/package-rhel.sh'
@@ -251,7 +237,7 @@ jobs:
           $expanded = Join-Path $env:RUNNER_TEMP 'v2rayN-windows-64-core'
           $publishDirectory = Join-Path $env:RUNNER_TEMP 'v2rayN.WebAPI-win-x64'
           $previousDirectory = Join-Path $env:RUNNER_TEMP 'v2rayN.WebAPI-win-x64-previous'
-          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/2dust/v2rayN-core-bin/refs/heads/master/v2rayN-windows-64.zip' -OutFile $bundle
+          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/2dust/v2rayN-core-bin/refs/heads/master/v2rayN-windows-64.zip' -OutFile $bundle -MaximumRetryCount 5 -RetryIntervalSec 15
           Expand-Archive -LiteralPath $bundle -DestinationPath $expanded -Force
           $sourceBin = Join-Path $expanded 'v2rayN-windows-64\bin'
           if (-not (Test-Path -LiteralPath $sourceBin -PathType Container)) {
@@ -381,7 +367,7 @@ jobs:
           $bundle = Join-Path $env:RUNNER_TEMP 'v2rayN-windows-arm64.zip'
           $expanded = Join-Path $env:RUNNER_TEMP 'v2rayN-windows-arm64-core'
           $publishDirectory = Join-Path $env:RUNNER_TEMP 'v2rayN.WebAPI-win-arm64'
-          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/2dust/v2rayN-core-bin/refs/heads/master/v2rayN-windows-arm64.zip' -OutFile $bundle
+          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/2dust/v2rayN-core-bin/refs/heads/master/v2rayN-windows-arm64.zip' -OutFile $bundle -MaximumRetryCount 5 -RetryIntervalSec 15
           Expand-Archive -LiteralPath $bundle -DestinationPath $expanded -Force
           $sourceBin = Join-Path $expanded 'v2rayN-windows-arm64\bin'
           if (-not (Test-Path -LiteralPath $sourceBin -PathType Container)) {

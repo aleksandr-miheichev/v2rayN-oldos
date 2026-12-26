@@ -133,6 +133,8 @@ jobs:
 
           New-Item -ItemType Directory -Force -Path "tmp" | Out-Null
 
+          # One 5xx among the downloads below must not cost the release (#26).
+          $PSDefaultParameterValues = @{ 'Invoke-WebRequest:MaximumRetryCount' = 5; 'Invoke-WebRequest:RetryIntervalSec' = 15 }
           Invoke-WebRequest -Uri $xrayUrl -OutFile "tmp/xray.zip"
           if ((Get-FileHash "tmp/xray.zip" -Algorithm SHA256).Hash -ne $env:XRAY_SHA256) {
             throw "Xray archive SHA256 mismatch"
