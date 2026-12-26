@@ -47,6 +47,7 @@ gh() {
           [[ ! -f "$FIXTURE_DIR/run-after-refusal.json" ]] \
             || cp "$FIXTURE_DIR/run-after-refusal.json" "$FIXTURE_DIR/run-$(cut -d/ -f6 <<<"$endpoint").json"
           return 1 ;;
+        repos/*/actions/workflows/build-osx.yml/runs\?branch=8.0.6.3\&*) file="$FIXTURE_DIR/tag-runs.json" ;;
         repos/*/actions/runs/*/jobs\?*) file="$FIXTURE_DIR/jobs.json" ;;
         repos/*/actions/runs/*) file="$FIXTURE_DIR/run-${endpoint##*/}.json" ;;
         repos/*/check-runs/*/annotations*)
@@ -241,6 +242,7 @@ class RunnerStarvation(ReporterFixture):
         ]}
         self.annotations = []
         self.releases = [{"tagName": "8.0.6.3", "isPrerelease": True}]
+        self.other_runs = []
         self.unreadable = []
         self.refusal = None
         self.after_refusal = None
@@ -253,6 +255,9 @@ class RunnerStarvation(ReporterFixture):
     def report(self, runs: str | None = None) -> dict | None:
         if self.releases is not None:
             self.write_json("releases.json", self.releases)
+        if self.other_runs is not None:
+            tag_runs = [dict(id=self.run_id, status="completed"), *self.other_runs]
+            self.write_json("tag-runs.json", {"workflow_runs": tag_runs})
         for job_id, notes in self.notes.items():
             self.write_json(f"annotations-{job_id}.json", notes)
         for job_id in self.unreadable:
@@ -306,9 +311,28 @@ class RunnerStarvation(ReporterFixture):
                 self.releases = [newest, {"tagName": "8.0.6.3", "isPrerelease": True}]
                 self.assert_issue_only()
 
-    def test_an_unreadable_release_list_leaves_the_run_to_the_next_sweep(self) -> None:
-        self.releases = None
-        self.assert_silent()
+    def test_a_build_with_a_successor_or_a_rival_is_not_repeated(self) -> None:
+        # Two builds of one tag upload the same files; the later one wins.
+        for other in (dict(id=self.run_id + 1, status="completed"), dict(id=self.run_id + 1, status="queued"),
+                      dict(id=self.run_id - 1, status="in_progress")):
+            with self.subTest(other=other):
+                self.other_runs = [other]
+                self.assert_issue_only()
+
+    def test_an_earlier_finished_build_does_not_prevent_the_rerun(self) -> None:
+        self.other_runs = [dict(id=self.run_id - 1, status="completed")]
+        self.assert_rerun_only()
+
+    def test_a_release_that_cannot_be_checked_is_reported(self) -> None:
+        # Waiting for the next sweep could outlast the day a run stays listed.
+        for name in ("releases", "other_runs"):
+            with self.subTest(unreadable=name):
+                for file in ("releases.json", "tag-runs.json"):
+                    (self.work / file).unlink(missing_ok=True)
+                self.releases = [{"tagName": "8.0.6.3", "isPrerelease": True}]
+                self.other_runs = []
+                setattr(self, name, None)
+                self.assert_issue_only()
 
     def test_a_pull_request_run_is_never_started_by_the_watchdog(self) -> None:
         self.run.update(event="pull_request", head_branch="topic")
@@ -352,8 +376,10 @@ class RunnerStarvation(ReporterFixture):
 
     def test_the_capacity_notice_alone_is_not_starvation(self) -> None:
         self.run["conclusion"] = "cancelled"
-        self.notes[101] = [{"message": "The run was canceled by @maintainer."}, {"message": CAPACITY_NOTICE}]
-        self.assert_silent()
+        for others in ([{"message": "The run was canceled by @maintainer."}], []):
+            with self.subTest(others=others):
+                self.notes[101] = [*others, {"message": CAPACITY_NOTICE}]
+                self.assert_silent()
 
     def test_unreadable_annotations_never_lead_to_a_rerun(self) -> None:
         self.jobs["jobs"][2]["conclusion"] = "cancelled"

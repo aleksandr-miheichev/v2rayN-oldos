@@ -302,18 +302,22 @@ jobs:
             # Pull requests are left to people. At a tag, only the release that
             # still waits for its packages is worth completing: finalize never
             # promotes an older one, and a second build of a promoted one would
-            # replace files people already have.
+            # replace files people already have. So would a repeat next to a
+            # build somebody started afresh. What cannot be read is reported:
+            # the next sweep may come after the day a run stays listed.
             refusal=""
             retry=""
             if [[ -n "$only_starved" && "$created" > "$retry_since" && "$event" != "pull_request" ]]; then
               retry=1
               if [[ "$branch" =~ $version_re ]]; then
                 if ! waiting="$(gh release list --exclude-drafts --limit 1 --json tagName,isPrerelease \
-                     --jq '.[0] | select(.isPrerelease) | .tagName')"; then
-                  echo "::warning::Listing the releases failed; the next sweep will retry run ${run_id}."
-                  continue
+                     --jq '.[0] | select(.isPrerelease) | .tagName')" \
+                   || ! others="$(gh api "repos/${GH_REPO}/actions/workflows/${workflow_file}/runs?branch=${branch}&per_page=100" \
+                     --jq "[.workflow_runs[] | select(.id != ${run_id} and (.id > ${run_id} or .status != \"completed\"))] | length")"; then
+                  echo "::warning::Could not check release ${branch}; run ${run_id} is not started again."
+                  waiting=""
                 fi
-                [[ "$waiting" == "$branch" ]] || retry=""
+                [[ "$waiting" == "$branch" && "$others" == "0" ]] || retry=""
               fi
             fi
             if [[ -n "$retry" ]]; then
