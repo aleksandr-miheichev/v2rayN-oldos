@@ -1,11 +1,16 @@
 version: 2
-updates:
-  - package-ecosystem: "github-actions"
-    directory: "/"
-    schedule:
-      interval: "daily"
 
+# Scoped down from upstream's configuration on purpose.
+#
+# Upstream updates its own NuGet packages and action versions, and those
+# commits reach this fork through the hourly sync. If Dependabot updated them
+# here as well, two sources would be editing the same lines and nearly every
+# upstream dependency bump would land as a rebase conflict.
+#
+updates:
   - package-ecosystem: "nuget"
     directory: "/v2rayN"
     schedule:
-      interval: "daily"
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 0

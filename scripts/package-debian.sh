@@ -14,8 +14,6 @@ PKGROOT="v2rayN-publish"
 PROJECT_HINT="v2rayN.Desktop/v2rayN.Desktop.csproj"
 OUTPUT_DIR="${HOME}/debbuild"
 
-DOTNET_SDK_VERSION="${DOTNET_SDK_VERSION:-10.0.115}"
-
 OS_ID=""
 OS_NAME=""
 OS_VERSION_ID=""
@@ -123,12 +121,13 @@ install_dependencies() {
         "libfontconfig1:${foreign_arch}"
     fi
 
-    wget -q https://dot.net/v1/dotnet-install.sh
-    chmod +x dotnet-install.sh
-    ./dotnet-install.sh --version "$DOTNET_SDK_VERSION" --install-dir "$HOME/.dotnet"
+    local script_dir
+    script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+    bash "$script_dir/fork/install-dotnet-sdk.sh"
 
-    export PATH="$HOME/.dotnet:$PATH"
-    export DOTNET_ROOT="$HOME/.dotnet"
+    DOTNET_ROOT="$(cd "${FORK_DOTNET_ROOT:-"$HOME/.dotnet"}" && pwd)"
+    export DOTNET_ROOT
+    export PATH="$DOTNET_ROOT:$PATH"
 
     dotnet --info >/dev/null 2>&1 && install_ok=1
   fi
@@ -230,7 +229,7 @@ apply_channel_or_keep() {
 
   if [[ "$ch" == "keep" ]]; then
     echo "[*] Keep current repository state (no checkout)."
-    VERSION="$(git describe --tags --abbrev=0 2>/dev/null || echo '0.0.0+git')"
+    VERSION="${FORK_VERSION:-$(git describe --tags --abbrev=0 2>/dev/null || echo '0.0.0+git')}"
     VERSION="${VERSION#v}"
     return 0
   fi
@@ -251,7 +250,14 @@ apply_channel_or_keep() {
 }
 
 resolve_version() {
-  if git rev-parse --git-dir >/dev/null 2>&1; then
+  # CI has already checked out the release source. Preserve its version even
+  # when Git cannot read the checkout inside the packaging container.
+  if [[ -n "${FORK_VERSION:-}" ]]; then
+    VERSION="${FORK_VERSION#v}"
+    if [[ -n "${VERSION_ARG:-}" && "${VERSION_ARG#v}" != "$VERSION" ]]; then
+      die "Requested version ${VERSION_ARG} does not match FORK_VERSION ${FORK_VERSION}."
+    fi
+  elif git rev-parse --git-dir >/dev/null 2>&1; then
     if [[ -n "${VERSION_ARG:-}" ]]; then
       local clean_ver="${VERSION_ARG#v}"
 
@@ -508,13 +514,11 @@ publish_binary() {
 
   dotnet clean "$PROJECT" -c Release
   rm -rf "$(dirname "$PROJECT")/bin/Release/net10.0" || true
-  dotnet restore "$PROJECT" -r "$rid"
   dotnet publish "$PROJECT" \
     -c Release \
     -r "$rid" \
     -p:PublishSingleFile=false \
-    -p:SelfContained=true \
-    --no-restore
+    -p:SelfContained=true
 }
 
 write_launcher_file() {
@@ -620,13 +624,12 @@ package_binary() {
   write_desktop_file "$stage"
   write_maintainer_scripts "$debian_dir"
 
-  # x64 and arm64 were verified end to end: every shipped native in the publish output tops out
-  # at glibc 2.28 (the SQLite library).
-  local libc6_minimum="2.28"
+  # Match the glibc baseline verified by the fork's release checks.
+  local libc6_minimum="2.34"
 
-  extra_depends="libc6 (>= ${libc6_minimum}), fontconfig (>= 2.15.0), desktop-file-utils (>= 0.26), xdg-utils (>= 1.1.3), coreutils (>= 9.4), bash (>= 5.2.21), libfreetype6 (>= 2.13)"
+  extra_depends="libc6 (>= ${libc6_minimum}), fontconfig (>= 2.13.1), desktop-file-utils (>= 0.26), xdg-utils (>= 1.1.3), coreutils (>= 8.32), bash (>= 5.1), libfreetype6 (>= 2.11)"
   # .NET runtime dependencies not covered by ELF dependency scanning.
-  extra_depends+=", ca-certificates, libgssapi-krb5-2, libicu78 | libicu76 | libicu74 | libicu72, libssl3t64 | libssl3, tzdata"
+  extra_depends+=", ca-certificates, libgssapi-krb5-2, libicu78 | libicu76 | libicu74 | libicu72 | libicu71 | libicu70, libssl3t64 | libssl3, tzdata"
   # Avalonia loads X11 dynamically; libsm6 also depends on libice6.
   extra_depends+=", libx11-6, libsm6"
 
@@ -755,15 +758,17 @@ print_summary() {
 
 main() {
   local targets=()
+  local selected_targets
   local arch=""
 
   parse_args "$@"
   detect_environment
+  selected_targets="$(select_targets)" || return 1
+  mapfile -t targets <<< "$selected_targets"
   install_dependencies
   prepare_workspace
   resolve_version
 
-  mapfile -t targets < <(select_targets)
   [[ "${ARCH_OVERRIDE:-}" == "all" ]] && BUILT_ALL=1 || BUILT_ALL=0
 
   for arch in "${targets[@]}"; do
