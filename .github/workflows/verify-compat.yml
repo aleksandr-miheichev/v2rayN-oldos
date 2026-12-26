@@ -24,8 +24,14 @@ permissions:
 
 jobs:
   unit-tests:
-    name: unit tests
-    runs-on: ubuntu-latest
+    name: unit tests (${{ matrix.runner }})
+    # Every system the packages are built for: upstream runs these tests on
+    # Linux only since c1ea288d.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ ubuntu-latest, windows-latest, windows-11-arm, macos-15-intel ]
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -38,6 +44,9 @@ jobs:
 
       - name: Run tests
         run: dotnet run --project v2rayN/ServiceLib.Tests/ServiceLib.Tests.csproj -c Release
+
+      - name: Run WebAPI tests
+        run: dotnet run --project v2rayN/v2rayN.WebAPI/Tests/v2rayN.WebAPI.Tests.csproj -c Release
 
   abi-baseline:
     name: ABI baseline of shipped binaries

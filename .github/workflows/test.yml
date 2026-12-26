@@ -55,6 +55,7 @@ jobs:
         global-json-file: global.json
 
     - name: Build Code
+      shell: bash # the loop below; windows-latest defaults to pwsh
       run: |
         for project in \
           ./v2rayN/ServiceLib/ServiceLib.csproj \
