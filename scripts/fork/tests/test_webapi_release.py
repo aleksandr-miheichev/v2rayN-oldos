@@ -871,8 +871,10 @@ class FinalizerContract(ShellFixture):
 
 
 class MacCoreRuntimeGate(ShellFixture):
-    def run_cores(self, reject_mihomo: bool) -> subprocess.CompletedProcess[str]:
+    def run_cores(self, reject_mihomo: bool, missing: str = "") -> subprocess.CompletedProcess[str]:
         for relative in ("xray/xray", "sing_box/sing-box", "mihomo/mihomo"):
+            if relative == missing:
+                continue
             target = self.work / "v2rayN.app/Contents/MacOS/bin" / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             rejects_cpu = reject_mihomo and relative == "mihomo/mihomo"
@@ -889,6 +891,32 @@ class MacCoreRuntimeGate(ShellFixture):
         result = self.run_cores(reject_mihomo=True)
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("::error::bin/mihomo/mihomo cannot run", result.stdout)
+
+    def start_application(self, body: str) -> subprocess.CompletedProcess[str]:
+        target = self.work / "v2rayN.app/Contents/MacOS/v2rayN"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f"#!/usr/bin/env bash\n{body}\n", encoding="utf-8", newline="\n")
+        target.chmod(0o755)
+        script = workflow_step("verify-macos.yml", "package", name="Start the application")
+        script = script.replace("/tmp/v2rayn.log", "v2rayn.log")
+        return self.shell('sleep() { command sleep 1; }\nsw_vers() { echo 15.8.2; }\n' + script, {})
+
+    def test_an_application_that_does_not_stay_up_blocks_the_package(self) -> None:
+        for body in ("kill -KILL $$", "exit 0"):
+            with self.subTest(body=body):
+                result = self.start_application(body)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("::error::the application exited", result.stdout)
+
+    def test_an_application_that_stays_up_passes(self) -> None:
+        result = self.start_application("exec sleep 20")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("still running after 30 seconds", result.stdout)
+
+    def test_a_missing_core_blocks_the_package(self) -> None:
+        result = self.run_cores(reject_mihomo=False, missing="sing_box/sing-box")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("::error::bin/sing_box/sing-box is missing", result.stdout)
 
     def test_all_three_successful_core_startups_pass(self) -> None:
         result = self.run_cores(reject_mihomo=False)

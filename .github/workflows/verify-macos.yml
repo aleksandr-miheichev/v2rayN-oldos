@@ -121,8 +121,9 @@ jobs:
           try_core() {
             local bin="$1"; shift
             if [[ ! -f "$bin" ]]; then
-              echo "absent  ${bin#v2rayN.app/Contents/MacOS/}"
-              return 0
+              echo "::error::${bin#v2rayN.app/Contents/MacOS/} is missing from the bundle"
+              failed=1
+              return
             fi
             chmod +x "$bin"
             local out
@@ -165,8 +166,10 @@ jobs:
           echo "still running after 30s: ${alive}, exit code: ${rc}"
           echo '--- application output ---'; tail -n 60 /tmp/v2rayn.log || true
 
-          # Only loader failures are fatal. A build agent has no user session,
-          # so an interface that cannot open a window proves nothing either way.
+          # Name a loader failure as such; every other early exit is fatal too.
+          # A package whose signature the system rejects is killed without a
+          # word, and the application stayed up in all 24 gate jobs of the 12
+          # releases before 2026-12-26, session or not.
           if grep -qE 'dyld|Library not loaded|Symbol not found|Incompatible library version|image not found' /tmp/v2rayn.log; then
             echo "::error::the dynamic linker rejected the application on $(sw_vers -productVersion)"
             exit 1
@@ -174,5 +177,6 @@ jobs:
           if [[ "$alive" -eq 1 ]]; then
             echo "The application was still running after 30 seconds on $(sw_vers -productVersion)."
           else
-            echo "::warning::the application exited with ${rc} without a loader error; treated as a headless-session limitation"
+            echo "::error::the application exited with ${rc} within 30 seconds on $(sw_vers -productVersion)"
+            exit 1
           fi

@@ -21,10 +21,12 @@ jobs:
     strategy:
       matrix:
         arch: [ x64, arm64 ]
+    # Intel for macOS: .NET cross-publishes both architectures, and GitHub's
+    # arm64 Macs ran out while the Intel ones did not (#54-#57, 2026-12).
     runs-on: |-
       ${{
         case(
-          inputs.target == 'macos', 'macos-latest',
+          inputs.target == 'macos', 'macos-15-intel',
           inputs.target == 'linux', 'ubuntu-24.04',
           inputs.target == 'windows', 'windows-latest',
           'ubuntu-latest'
