@@ -14,8 +14,6 @@ PKGROOT="v2rayN-publish"
 PROJECT_HINT="v2rayN.Desktop/v2rayN.Desktop.csproj"
 RPM_TOPDIR="${HOME}/rpmbuild"
 
-DOTNET_SDK_VERSION="${DOTNET_SDK_VERSION:-10.0.115}"
-
 OS_ID=""
 OS_NAME=""
 OS_VERSION_ID=""
@@ -101,16 +99,15 @@ install_dependencies() {
     sudo dnf -y install \
       rpm-build rpmdevtools curl unzip tar jq rsync ca-certificates git \
       desktop-file-utils wget libicu \
-      && install_ok=1
+      glibc libgcc openssl-libs libstdc++ tzdata krb5-libs
 
-    wget -q https://dot.net/v1/dotnet-install.sh
-    chmod +x dotnet-install.sh
-    ./dotnet-install.sh \
-      --version "$DOTNET_SDK_VERSION" \
-      --install-dir "$HOME/.dotnet"
+    local script_dir
+    script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+    bash "$script_dir/fork/install-dotnet-sdk.sh"
 
-    export PATH="$HOME/.dotnet:$PATH"
-    export DOTNET_ROOT="$HOME/.dotnet"
+    DOTNET_ROOT="$(cd "${FORK_DOTNET_ROOT:-"$HOME/.dotnet"}" && pwd)"
+    export DOTNET_ROOT
+    export PATH="$DOTNET_ROOT:$PATH"
 
     dotnet --info >/dev/null 2>&1 && install_ok=1
   fi
@@ -212,7 +209,7 @@ apply_channel_or_keep() {
 
   if [[ "$ch" == "keep" ]]; then
     echo "[*] Keep current repository state (no checkout)."
-    VERSION="$(git describe --tags --abbrev=0 2>/dev/null || echo '0.0.0+git')"
+    VERSION="${FORK_VERSION:-$(git describe --tags --abbrev=0 2>/dev/null || echo '0.0.0+git')}"
     VERSION="${VERSION#v}"
     return 0
   fi
@@ -233,7 +230,14 @@ apply_channel_or_keep() {
 }
 
 resolve_version() {
-  if git rev-parse --git-dir >/dev/null 2>&1; then
+  # CI has already checked out the release source. Preserve its version even
+  # when Git cannot read the checkout inside the packaging container.
+  if [[ -n "${FORK_VERSION:-}" ]]; then
+    VERSION="${FORK_VERSION#v}"
+    if [[ -n "${VERSION_ARG:-}" && "${VERSION_ARG#v}" != "$VERSION" ]]; then
+      die "Requested version ${VERSION_ARG} does not match FORK_VERSION ${FORK_VERSION}."
+    fi
+  elif git rev-parse --git-dir >/dev/null 2>&1; then
     if [[ -n "${VERSION_ARG:-}" ]]; then
       local clean_ver="${VERSION_ARG#v}"
 
@@ -490,13 +494,11 @@ publish_binary() {
 
   dotnet clean "$PROJECT" -c Release
   rm -rf "$(dirname "$PROJECT")/bin/Release/net10.0" || true
-  dotnet restore "$PROJECT" -r "$rid"
   dotnet publish "$PROJECT" \
     -c Release \
     -r "$rid" \
     -p:PublishSingleFile=false \
-    -p:SelfContained=true \
-    --no-restore
+    -p:SelfContained=true
 }
 
 write_spec_file() {
@@ -524,13 +526,13 @@ Requires:       cairo, pango, openssl, mesa-libEGL, mesa-libGL
 Requires:       krb5-libs%{?_isa}, libicu%{?_isa}, tzdata
 # Avalonia loads X11 dynamically; libSM also requires the matching libICE.
 Requires:       libX11%{?_isa}, libSM%{?_isa}
-Requires:       glibc >= 2.28
-Requires:       fontconfig >= 2.15.0
+Requires:       glibc >= 2.34
+Requires:       fontconfig >= 2.13.1
 Requires:       desktop-file-utils >= 0.26
 Requires:       xdg-utils >= 1.1.3
-Requires:       coreutils >= 9.4
-Requires:       bash >= 5.2.21
-Requires:       freetype >= 2.13
+Requires:       coreutils >= 8.32
+Requires:       bash >= 5.1
+Requires:       freetype >= 2.10
 
 %description
 v2rayN Linux for Red Hat Enterprise Linux
@@ -707,15 +709,17 @@ print_summary() {
 
 main() {
   local targets=()
+  local selected_targets
   local arch=""
 
   parse_args "$@"
   detect_environment
+  selected_targets="$(select_targets)" || return 1
+  mapfile -t targets <<< "$selected_targets"
   install_dependencies
   prepare_workspace
   resolve_version
 
-  mapfile -t targets < <(select_targets)
   [[ "${ARCH_OVERRIDE:-}" == "all" ]] && BUILT_ALL=1 || BUILT_ALL=0
 
   for arch in "${targets[@]}"; do
