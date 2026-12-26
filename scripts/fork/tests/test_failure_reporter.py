@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import unittest
 
@@ -10,6 +10,9 @@ from test_webapi_release import ShellFixture, workflow_step
 
 
 FAKE_GH = r'''
+# jq.exe ends its lines with CRLF.
+jq() { command jq "$@" | tr -d '\r'; }
+
 gh() {
   local endpoint file filter='' title='' label='' body=''
   case "$1 $2" in
@@ -29,13 +32,29 @@ gh() {
         '{title: $title, label: $label, body: $body}' > "$FIXTURE_DIR/created.json"
       return ;;
     'run list') file="$FIXTURE_DIR/sweep.json"; shift 2 ;;
+    'release list') file="$FIXTURE_DIR/releases.json"; shift 2 ;;
     api\ *)
       endpoint="$2"
       shift 2
       case "$endpoint" in
+        repos/*/actions/runs/*/rerun-failed-jobs)
+          [[ "$*" == "--method POST" ]] || { echo "Unexpected re-run arguments: $*" >&2; return 99; }
+          echo "$endpoint" >> "$FIXTURE_DIR/reruns.txt"
+          [[ -f "$FIXTURE_DIR/refusal.txt" ]] || { echo '{}'; return 0; }
+          # What GitHub answers with a refusal: the body on stdout, gh's line on stderr.
+          jq -Rn --arg m "$(cat "$FIXTURE_DIR/refusal.txt")" '{message: $m, status: "403"}'
+          echo "gh: $(cat "$FIXTURE_DIR/refusal.txt") (HTTP 403)" >&2
+          [[ ! -f "$FIXTURE_DIR/run-after-refusal.json" ]] \
+            || cp "$FIXTURE_DIR/run-after-refusal.json" "$FIXTURE_DIR/run-$(cut -d/ -f6 <<<"$endpoint").json"
+          return 1 ;;
         repos/*/actions/runs/*/jobs\?*) file="$FIXTURE_DIR/jobs.json" ;;
         repos/*/actions/runs/*) file="$FIXTURE_DIR/run-${endpoint##*/}.json" ;;
-        repos/*/check-runs/*/annotations*) file="$FIXTURE_DIR/annotations.json" ;;
+        repos/*/check-runs/*/annotations*)
+          # One job's own annotations, or the answer shared by every job.
+          file="$(cut -d/ -f5 <<<"$endpoint")"
+          [[ ! -f "$FIXTURE_DIR/unreadable-$file" ]] || { echo "gh: Server Error (HTTP 502)" >&2; return 1; }
+          file="$FIXTURE_DIR/annotations-$file.json"
+          [[ -f "$file" ]] || file="$FIXTURE_DIR/annotations.json" ;;
         *) echo "Unexpected API endpoint: $endpoint" >&2; return 99 ;;
       esac ;;
     *) echo "Unexpected gh command: $*" >&2; return 99 ;;
@@ -51,8 +70,16 @@ gh() {
 }
 '''
 
+NO_RUNNER = "The job was not acquired by Runner of type hosted even after multiple attempts"
+CAPACITY_NOTICE = ("Due to capacity constraints, jobs targeting macOS arm64 runners may "
+                   "experience longer queue times.")
 
-class FailureReporter(ShellFixture):
+
+def hours_ago(hours: float) -> str:
+    return (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class ReporterFixture(ShellFixture):
     def setUp(self) -> None:
         super().setUp()
         self.run_id = 41330972322
@@ -90,6 +117,8 @@ class FailureReporter(ShellFixture):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return json.loads(created.read_text(encoding="utf-8")) if created.exists() else None
 
+
+class FailureReporter(ReporterFixture):
     def test_patch_push_failure_reports_ci_without_claiming_a_release(self) -> None:
         issue = self.report()
         self.assertEqual(issue["label"], "ci-check-failure")
@@ -171,7 +200,7 @@ class FailureReporter(ShellFixture):
         self.assertNotIn("once the release completes", issue["body"])
 
     def test_collection_keeps_development_checks_and_excludes_mirror_pushes(self) -> None:
-        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        now = hours_ago(0)
         self.write_json("sweep.json", [
             {"databaseId": self.run_id, "conclusion": "failure", "updatedAt": now,
              "name": self.run["name"], "headBranch": "patches", "event": "push"},
@@ -190,6 +219,218 @@ class FailureReporter(ShellFixture):
                 })
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(output.read_text().strip(), f"runs={self.run_id}")
+
+
+class RunnerStarvation(ReporterFixture):
+    """Jobs GitHub found no hosted runner for: no step ran, so nothing here is broken."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.run.update(name="release macOS", event="workflow_dispatch", head_branch="8.0.6.3",
+                        path=".github/workflows/build-osx.yml", status="completed",
+                        run_attempt=1, created_at=hours_ago(2))
+        self.jobs = {"jobs": [
+            self.job(100, "build / build x64 arm64 (x64)", "success"),
+            self.job(101, "package and release macOS dmg (x64)", "cancelled"),
+            self.job(102, "package and release macOS dmg (arm64)", "success"),
+            self.job(103, "sign and upload macOS dmg", "skipped"),
+        ]}
+        self.notes = {101: [
+            {"annotation_level": "failure", "message": NO_RUNNER},
+            {"annotation_level": "notice", "message": CAPACITY_NOTICE},
+        ]}
+        self.annotations = []
+        self.releases = [{"tagName": "8.0.6.3", "isPrerelease": True}]
+        self.unreadable = []
+        self.refusal = None
+        self.after_refusal = None
+
+    @staticmethod
+    def job(job_id: int, name: str, conclusion: str | None) -> dict:
+        return {"id": job_id, "name": name, "conclusion": conclusion, "steps": [],
+                "html_url": f"https://github.com/example/fork/actions/runs/1/job/{job_id}"}
+
+    def report(self, runs: str | None = None) -> dict | None:
+        if self.releases is not None:
+            self.write_json("releases.json", self.releases)
+        for job_id, notes in self.notes.items():
+            self.write_json(f"annotations-{job_id}.json", notes)
+        for job_id in self.unreadable:
+            (self.work / f"unreadable-{job_id}").touch()
+        if self.refusal:
+            (self.work / "refusal.txt").write_text(self.refusal, encoding="utf-8")
+        if self.after_refusal:
+            self.write_json("run-after-refusal.json", self.after_refusal)
+        return super().report(runs)
+
+    def reruns(self) -> list[str]:
+        requests = self.work / "reruns.txt"
+        return requests.read_text(encoding="utf-8").split() if requests.exists() else []
+
+    def assert_rerun_only(self) -> None:
+        self.assertIsNone(self.report())
+        self.assertEqual(self.reruns(), [f"repos/example/fork/actions/runs/{self.run_id}/rerun-failed-jobs"])
+
+    def assert_issue_only(self) -> dict:
+        issue = self.report()
+        self.assertIsNotNone(issue)
+        self.assertEqual(self.reruns(), [])
+        return issue
+
+    def assert_silent(self) -> None:
+        self.assertIsNone(self.report())
+        self.assertEqual(self.reruns(), [])
+
+    def assert_starvation_text(self, issue: dict) -> None:
+        self.assertIn("- `package and release macOS dmg (x64)`", issue["body"])
+        # A platform build starts afresh under a new run id, which the watchdog
+        # follows; this id has its issue and will not be looked at again.
+        platform_build = self.run["path"].endswith("build-osx.yml")
+        self.assertEqual(platform_build, "gh workflow run build-osx.yml" in issue["body"])
+        self.assertNotEqual(platform_build, f"gh run rerun {self.run_id} --repo example/fork --failed" in issue["body"])
+        self.assertNotIn("githubstatus.com", issue["body"])
+        self.assertNotIn("Address the failed check", issue["body"])
+
+    def test_starved_jobs_are_run_again_without_an_issue(self) -> None:
+        self.assert_rerun_only()
+
+    def test_a_starved_patch_check_is_run_again(self) -> None:
+        self.run.update(name="build v2rayN.WebAPI", event="push", head_branch="patches",
+                        path=".github/workflows/build-WebAPI.yml")
+        self.assert_rerun_only()
+
+    def test_a_release_nobody_waits_for_is_not_rebuilt(self) -> None:
+        for newest in ({"tagName": "8.0.6.4", "isPrerelease": True}, {"tagName": "8.0.6.4", "isPrerelease": False},
+                       {"tagName": "8.0.6.3", "isPrerelease": False}):
+            with self.subTest(newest=newest):
+                self.releases = [newest, {"tagName": "8.0.6.3", "isPrerelease": True}]
+                self.assert_issue_only()
+
+    def test_an_unreadable_release_list_leaves_the_run_to_the_next_sweep(self) -> None:
+        self.releases = None
+        self.assert_silent()
+
+    def test_a_pull_request_run_is_never_started_by_the_watchdog(self) -> None:
+        self.run.update(event="pull_request", head_branch="topic")
+        self.assertEqual(self.assert_issue_only()["label"], "pr-check-failure")
+
+    def test_a_sibling_cancelled_by_the_matrix_does_not_prevent_the_rerun(self) -> None:
+        self.jobs["jobs"][2]["conclusion"] = "cancelled"
+        self.notes[102] = [{"message": 'The strategy configuration was canceled because "dmg.x64" failed'}]
+        self.assert_rerun_only()
+
+    def test_a_run_recorded_as_cancelled_is_run_again(self) -> None:
+        self.run["conclusion"] = "cancelled"
+        self.assert_rerun_only()
+
+    def test_a_real_failure_is_reported_at_once_and_names_the_starved_job(self) -> None:
+        for conclusion in ("failure", "timed_out", "action_required", None):
+            with self.subTest(conclusion=conclusion):
+                self.jobs["jobs"][2]["conclusion"] = conclusion
+                issue = self.assert_issue_only()
+                self.assertIn("- `package and release macOS dmg (x64)`", issue["body"])
+                self.assertIn("gh workflow run build-osx.yml", issue["body"])
+
+    def test_a_job_over_its_time_limit_is_reported(self) -> None:
+        self.jobs["jobs"][2]["conclusion"] = "cancelled"
+        self.notes[102] = [{"message": "The job has exceeded the maximum execution time of 6h0m0s"}]
+        for conclusion in ("failure", "cancelled"):
+            with self.subTest(conclusion=conclusion):
+                self.run["conclusion"] = conclusion
+                self.assertIn("exceeded the maximum execution time", self.assert_issue_only()["body"])
+
+    def test_a_deliberate_cancel_is_never_undone(self) -> None:
+        self.jobs["jobs"][2]["conclusion"] = "cancelled"
+        for message in ("The run was canceled by @maintainer.",
+                        "Canceling since a higher priority waiting request for report-failure exists"):
+            with self.subTest(message=message):
+                self.notes[102] = [{"message": message}]
+                self.run["conclusion"] = "cancelled"
+                self.assert_silent()
+                self.run["conclusion"] = "failure"
+                self.assert_issue_only()
+
+    def test_the_capacity_notice_alone_is_not_starvation(self) -> None:
+        self.run["conclusion"] = "cancelled"
+        self.notes[101] = [{"message": "The run was canceled by @maintainer."}, {"message": CAPACITY_NOTICE}]
+        self.assert_silent()
+
+    def test_unreadable_annotations_never_lead_to_a_rerun(self) -> None:
+        self.jobs["jobs"][2]["conclusion"] = "cancelled"
+        self.unreadable = [102]
+        self.assert_issue_only()
+        self.run["conclusion"] = "cancelled"
+        self.assert_silent()
+
+    def test_starvation_for_a_day_is_reported_with_the_way_out(self) -> None:
+        self.run.update(created_at=hours_ago(25), run_attempt=9)
+        for event, branch, path, label in (
+                ("workflow_dispatch", "8.0.6.3", "build-osx.yml", "release-failure"),
+                ("push", "patches", "build-WebAPI.yml", "ci-check-failure"),
+                ("pull_request", "topic", "build-WebAPI.yml", "pr-check-failure")):
+            with self.subTest(label=label):
+                self.run.update(event=event, head_branch=branch, path=f".github/workflows/{path}")
+                issue = self.assert_issue_only()
+                self.assertEqual(issue["label"], label)
+                self.assert_starvation_text(issue)
+                self.assertIn("attempt 9", issue["body"])
+
+    def test_a_run_without_a_creation_date_is_reported(self) -> None:
+        del self.run["created_at"]
+        self.assert_issue_only()
+
+    def test_a_refused_rerun_is_reported_with_the_refusal(self) -> None:
+        self.refusal = "Resource not accessible by integration"
+        issue = self.report()
+        self.assertEqual(len(self.reruns()), 1)
+        self.assert_starvation_text(issue)
+        self.assertIn(f"again: gh: {self.refusal} (HTTP 403)", issue["body"])
+
+    def test_a_run_somebody_else_restarted_is_left_alone(self) -> None:
+        self.refusal = "This workflow is already running"
+        self.assertIsNone(self.report())
+        self.refusal = "Server Error"
+        self.after_refusal = dict(self.run, status="queued", conclusion=None)
+        self.assertIsNone(self.report())
+
+    def test_a_run_in_progress_is_not_judged(self) -> None:
+        self.run.update(status="in_progress", conclusion=None, run_attempt=2)
+        self.assert_silent()
+
+    def test_a_reported_run_is_not_run_again(self) -> None:
+        self.issues = [{"number": 40, "title": f"Release blocked: release macOS (run #{self.run_id})"}]
+        self.assert_silent()
+
+
+class RunSelection(ShellFixture):
+    def collect(self, event: str, conclusion: str = "", trigger: str = "workflow_dispatch",
+                branch: str = "8.0.6.3") -> str:
+        (self.work / "sweep.json").write_text(json.dumps([
+            {"databaseId": 77, "conclusion": "failure", "updatedAt": hours_ago(1),
+             "name": "release macOS", "headBranch": "8.0.6.3", "event": "workflow_dispatch"},
+            {"databaseId": 78, "conclusion": "failure", "updatedAt": hours_ago(1),
+             "name": "release Linux", "headBranch": "master", "event": "push"},
+        ]), encoding="utf-8")
+        output = self.work / "output"
+        output.unlink(missing_ok=True)
+        result = self.shell(FAKE_GH + workflow_step("report-failure.yml", "report", step_id="collect"), {
+            "FIXTURE_DIR": self.work.as_posix(), "GH_REPO": "example/fork", "EVENT": event,
+            "GITHUB_OUTPUT": output.as_posix(), "TRIGGER_RUN": "4242", "TRIGGER_CONCLUSION": conclusion,
+            "TRIGGER_EVENT": trigger, "TRIGGER_BRANCH": branch,
+        })
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return output.read_text(encoding="utf-8").strip()
+
+    def test_a_reportable_run_is_looked_at_directly(self) -> None:
+        for conclusion in ("failure", "startup_failure", "timed_out", "cancelled"):
+            with self.subTest(conclusion=conclusion):
+                self.assertEqual(self.collect("workflow_run", conclusion), "runs=4242")
+
+    def test_every_other_start_sweeps_for_unreported_failures(self) -> None:
+        for start in (("schedule",), ("workflow_dispatch",), ("workflow_run", "success"), ("workflow_run", ""),
+                      ("workflow_run", "failure", "push", "master")):
+            with self.subTest(start=start):
+                self.assertEqual(self.collect(*start), "runs=77")
 
 
 if __name__ == "__main__":

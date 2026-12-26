@@ -21,11 +21,17 @@ name: release watchdog
 # a failing check on a bot's PR notifies nobody. But they get their own
 # title and label, because no release was blocked by them.
 #
+# One failure is repaired instead of reported: a job GitHub found no hosted
+# runner for. None of its steps ran, so nothing in the repository is at fault,
+# and the same commit passes once a runner is free (#54-#57). The sweeps start
+# such a run again until it is a day old; only then does it become an issue.
+#
 # Two triggers on purpose. workflow_run reacts within seconds, but GitHub never
 # delivers the completion of a run started with the default token -- and that
 # is how the platform builds and build-all are dispatched, so for them the
-# schedule is the only path. Both paths are idempotent because the run id is
-# part of the issue title.
+# sweep is the only path. Every start that has no failure of its own to report
+# sweeps, not just the scheduled ones. Both paths are idempotent because the
+# run id is part of the issue title.
 #
 # "sync with upstream" is deliberately absent from the watch list: it reports
 # its own rebase conflicts with the commit list and the resolution commands,
@@ -50,7 +56,7 @@ on:
 
 permissions:
   issues: write
-  actions: read
+  actions: write # re-run jobs that got no runner
   contents: read
 
 concurrency:
@@ -89,20 +95,11 @@ jobs:
           # repositories. Left out: action_required (a pull request run
           # waiting for approval).
           reportable='^(failure|startup_failure|timed_out|cancelled)$'
-          if [[ "$EVENT" == "workflow_run" ]]; then
-            if [[ ! "$TRIGGER_CONCLUSION" =~ $reportable ]]; then
-              echo "The run ended ${TRIGGER_CONCLUSION:-with no conclusion}, nothing to report."
-              echo "runs=" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            # The mirror blind spot from the header: upstream's builds fired
-            # by the unparking push carry the same workflow names as the
-            # fork's own, so match on the branch/event pair, not the name.
-            if [[ "$TRIGGER_EVENT" == "push" && "$TRIGGER_BRANCH" == "master" ]]; then
-              echo "Mirror push on master; upstream's code, not a product signal."
-              echo "runs=" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
+          # The mirror blind spot from the header: upstream's builds fired by
+          # the unparking push carry the same workflow names as the fork's
+          # own, so match on the branch/event pair, not the name.
+          if [[ "$EVENT" == "workflow_run" && "$TRIGGER_CONCLUSION" =~ $reportable &&
+                ! ( "$TRIGGER_EVENT" == "push" && "$TRIGGER_BRANCH" == "master" ) ]]; then
             echo "runs=${TRIGGER_RUN}" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -123,12 +120,13 @@ jobs:
           # token-dispatched runs are also never delivered (GitHub recursion
           # prevention), so this sweep was its only chance -- and missed.
           #
-          # 24 hours, not 6: the schedule asks for two sweeps an hour, GitHub
-          # fires about eight a day, and 36 of the gaps between them exceeded
-          # six hours (up to 11h46m, 2026-08-21 to 2026-10-14). A failure early
-          # in such a gap would age out before any sweep saw it. The limit covers
-          # the busiest 48 hours so far (427 runs), for a run that completes
-          # long after it was created.
+          # 24 hours, not 6: GitHub fires about three of the 48 scheduled sweeps
+          # a day, up to 26.6 hours apart; with the starts by watched runs a
+          # sweep comes every few hours, at worst after 16 (30 days to
+          # 2026-12-26). A failure early in such a gap would age out of a
+          # shorter window before any sweep saw it. The limit covers the
+          # busiest 48 hours so far (427 runs), for a run that completes long
+          # after it was created.
           since="$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
           runs="$(gh run list --limit 500 --json databaseId,conclusion,updatedAt,name,headBranch,event \
             --jq '.[] | [.databaseId, .conclusion, .updatedAt, .name, .headBranch, .event] | @tsv' \
@@ -168,6 +166,12 @@ jobs:
             exit 1
           fi
 
+          version_re='^[0-9]+(\.[0-9]+){3}$'
+
+          # A starved run is started again until it is a day old. created_at
+          # keeps the date of the first attempt, so repeating is bounded.
+          retry_since="$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+
           # One run's bad API answer must not silence the rest of the list:
           # skip it loudly and let the next sweep retry it (the 24-hour
           # window keeps it eligible). A silenced real failure is the one
@@ -195,6 +199,16 @@ jobs:
             workflow_file="$(jq -r '((.path | strings) // "") | split("/") | last // ""' <<<"$run_json")"
             started="$(jq -r '.run_started_at // .created_at' <<<"$run_json")"
             finished="$(jq -r '.updated_at' <<<"$run_json")"
+            created="$(jq -r '.created_at // ""' <<<"$run_json")"
+            attempt="$(jq -r '.run_attempt // 1' <<<"$run_json")"
+
+            # Started again since it was picked, by a person or a sweep: the
+            # new attempt is judged when it ends.
+            status="$(jq -r '.status // "completed"' <<<"$run_json")"
+            if [[ "$status" != "completed" ]]; then
+              echo "Run ${run_id} is ${status} again (attempt ${attempt}); a later sweep will judge it."
+              continue
+            fi
 
             # The sweep catches pull_request runs too: Dependabot's weekly
             # bump fires Code Test and the ABI gate, and a red check on a
@@ -229,33 +243,89 @@ jobs:
               continue
             }
 
-            # A cancelled run is somebody's choice -- a person's, or a newer
-            # run's in a concurrency group -- unless GitHub cancelled a job
-            # itself for running out of time. Its annotation on that job says
-            # so ("The job has exceeded the maximum execution time of 6h0m0s",
-            # or "... while awaiting a runner for 24h0m0s"); a person's cancel
-            # reads "The run was canceled by @...". Only the former is filed.
+            # Why was a job cancelled? GitHub's annotation on it says so:
+            # - "The job was not acquired by Runner of type hosted even after
+            #   multiple attempts": no runner was free for 15 minutes. The run
+            #   usually ends as failure although no step of the job ran;
+            # - "The job has exceeded the maximum execution time of 6h0m0s", or
+            #   "... while awaiting a runner for 24h0m0s": out of time;
+            # - "The run was canceled by @...", or "Canceling since a higher
+            #   priority waiting request ...": somebody's choice;
+            # - anything else is a consequence, like a matrix sibling.
+            # The capacity notice GitHub adds to Mac jobs proves nothing: jobs
+            # cancelled by a person carry it too.
             timeouts=""
-            if [[ "$conclusion" == "cancelled" ]]; then
-              unread=""
+            starved=""
+            chosen=""
+            unread=""
+            if [[ "$conclusion" == "cancelled" || "$conclusion" == "failure" ]]; then
               while IFS=$'\t' read -r job_id job_name; do
                 [[ -n "$job_id" ]] || continue
-                if ! notes_json="$(gh api "repos/${GH_REPO}/check-runs/${job_id}/annotations?per_page=100")"; then
+                if ! notes_json="$(gh api "repos/${GH_REPO}/check-runs/${job_id}/annotations?per_page=100")" \
+                   || ! reasons="$(jq -r '[.[] | .message | strings | split("\n")[0]
+                        | if test("exceeded the maximum execution time") then ["timeout", .]
+                          elif test("was not acquired by Runner") then ["starved", .]
+                          elif test("^The run was canceled by @|higher priority waiting request") then ["chosen", .]
+                          else empty end] | unique_by(.[0])[] | join("\t")' <<<"$notes_json")"; then
                   unread=1
                   continue
                 fi
-                note="$(jq -r '[.[]? | .message | strings | split("\n")[0] | select(test("exceeded the maximum execution time"))] | first // empty' \
-                  <<<"$notes_json" || true)"
-                if [[ -n "$note" ]]; then
-                  timeouts+="- \`${job_name}\`: ${note}"$'\n'
-                fi
+                while IFS=$'\t' read -r reason note; do
+                  case "$reason" in
+                    timeout) timeouts+="- \`${job_name}\`: ${note}"$'\n' ;;
+                    starved) starved+="- \`${job_name}\`"$'\n' ;;
+                    chosen) chosen=1 ;;
+                  esac
+                done <<<"$reasons"
               done <<<"$(jq -r '.jobs[]? | select(.conclusion == "cancelled") | "\(.id)\t\(.name)"' <<<"$jobs_json" || true)"
-              if [[ -z "$timeouts" && -n "$unread" ]]; then
+            fi
+
+            # Starvation explains the whole run only if every job is accounted
+            # for. Any doubt ends in an issue, never in a silent repeat.
+            only_starved=""
+            if [[ -n "$starved" && -z "${timeouts}${chosen}${unread}" ]] \
+               && jq -e 'all(.jobs[]; .conclusion | IN("success", "skipped", "neutral", "cancelled"))' <<<"$jobs_json" > /dev/null; then
+              only_starved=1
+            fi
+
+            if [[ "$conclusion" == "cancelled" && -z "$timeouts" ]]; then
+              if [[ -n "$unread" ]]; then
                 echo "::warning::Fetching annotations for run ${run_id} failed; the next sweep will retry it."
                 continue
               fi
-              if [[ -z "$timeouts" ]]; then
+              if [[ -z "$starved" || -n "$chosen" ]]; then
                 echo "Run ${run_id} was cancelled by a person or a newer run, not by a timeout; nothing to report."
+                continue
+              fi
+            fi
+
+            # Pull requests are left to people. At a tag, only the release that
+            # still waits for its packages is worth completing: finalize never
+            # promotes an older one, and a second build of a promoted one would
+            # replace files people already have.
+            refusal=""
+            retry=""
+            if [[ -n "$only_starved" && "$created" > "$retry_since" && "$event" != "pull_request" ]]; then
+              retry=1
+              if [[ "$branch" =~ $version_re ]]; then
+                if ! waiting="$(gh release list --exclude-drafts --limit 1 --json tagName,isPrerelease \
+                     --jq '.[0] | select(.isPrerelease) | .tagName')"; then
+                  echo "::warning::Listing the releases failed; the next sweep will retry run ${run_id}."
+                  continue
+                fi
+                [[ "$waiting" == "$branch" ]] || retry=""
+              fi
+            fi
+            if [[ -n "$retry" ]]; then
+              if answer="$(gh api "repos/${GH_REPO}/actions/runs/${run_id}/rerun-failed-jobs" --method POST 2>&1 >/dev/null)"; then
+                echo "Run ${run_id} got no runner for some jobs in attempt ${attempt}; asked GitHub to run them again."
+                continue
+              fi
+              refusal="${answer:-no reason given}"
+              # A request whose answer was lost, or a person who was faster.
+              status="$(gh api "repos/${GH_REPO}/actions/runs/${run_id}" --jq '.status' || true)"
+              if [[ "$answer" == *"already running"* || ( -n "$status" && "$status" != "completed" ) ]]; then
+                echo "Run ${run_id} is already running again; a later sweep will judge it."
                 continue
               fi
             fi
@@ -328,11 +398,11 @@ jobs:
               # GitHub's own cancel for time: the run reads cancelled, not
               # failure, and no step of the job could report it.
               {
-                printf 'GitHub cancelled this run itself: a job ran out of time, which ends a run as cancelled rather than failed. '
+                printf 'GitHub cancelled a job itself because it ran out of time, which counts as cancelled rather than failed. '
                 printf 'A job that waited 24 hours for a runner got none -- a retired runner label or an outage; a job stopped at its time limit hung or ran too slow.\n\n'
                 printf '%s\n' "$timeouts"
               } >> "$body_file"
-            elif ! jq -e 'any(.jobs[]?; .conclusion == "failure")' <<<"$jobs_json" >/dev/null 2>&1; then
+            elif [[ -z "$only_starved" ]] && ! jq -e 'any(.jobs[]?; .conclusion == "failure")' <<<"$jobs_json" >/dev/null 2>&1; then
               job_list="$(jq -r '.jobs[]? | "- `\(.name)`: \(.conclusion // .status)"' <<<"$jobs_json" || true)"
               {
                 printf 'No job in this run failed, so no job log holds the reason. GitHub shows its own reason on the run page linked above (the outage of 2026-10-07 left "Internal server error" there). '
@@ -341,8 +411,30 @@ jobs:
                 printf 'Jobs as GitHub recorded them:\n\n%s\n\n' "${job_list:-_none_}"
               } >> "$body_file"
             fi
+            if [[ -n "$starved" ]]; then
+              {
+                printf 'GitHub found no free hosted runner for these jobs in attempt %s, so none of their steps ran:\n\n%s\n' "$attempt" "$starved"
+                if [[ -n "$refusal" ]]; then
+                  printf 'GitHub refused to run them again: %s\n\n' "$refusal"
+                fi
+              } >> "$body_file"
+            fi
 
-            if [[ "$event" == "pull_request" ]]; then
+            platform_build=""
+            case "$workflow_file" in
+              build-linux.yml|build-osx.yml|build-windows.yml|build-windows-desktop.yml|build-windows-x86.yml) platform_build=1 ;;
+            esac
+            if [[ -n "$only_starved" && ( -z "$platform_build" || "$label" != "release-failure" ) ]]; then
+              {
+                printf '\n## What this means\n\n'
+                printf 'Nothing in the repository caused this: GitHub had too few machines of the requested kind. '
+                printf 'Start the missing jobs again; everything that passed is kept:\n\n'
+                printf '```bash\ngh run rerun %s --repo %s --failed\n```\n\n' "$run_id" "$GH_REPO"
+                printf 'GitHub accepts that for 30 days after the run was created, at most 50 times. '
+                printf 'This watchdog files one issue per run, so watch the repeated run yourself.\n\n'
+                printf 'Close this issue once the run is green, or when a newer run or release has replaced it.\n'
+              } >> "$body_file"
+            elif [[ "$event" == "pull_request" ]]; then
               {
                 printf '\n## What this means\n\n'
                 printf 'No release was affected: this run checked a pull request, and nothing ships from a pull request until it merges.\n\n'
@@ -363,7 +455,6 @@ jobs:
                 # reports that tag as its branch. A push build of patches
                 # has no tag, so the placeholder stays.
                 tag='<tag>'
-                version_re='^[0-9]+(\.[0-9]+){3}$'
                 if [[ "$branch" =~ $version_re ]]; then
                   tag="$branch"
                 fi
