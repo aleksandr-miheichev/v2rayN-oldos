@@ -1,6 +1,17 @@
 name: Code Test
 
 on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner for manual cross-platform verification
+        type: choice
+        default: ubuntu-latest
+        options:
+          - ubuntu-latest
+          - windows-latest
+          - macos-15
+          - macos-15-intel
   push:
     branches:
       - master
@@ -14,7 +25,7 @@ on:
       - '.github/workflows/test.yml'
   pull_request:
     branches:
-      - master
+      - oldos
     paths:
       - 'v2rayN/ServiceLib/**'
       - 'v2rayN/ServiceLib.UdpTest/**'
@@ -29,7 +40,7 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     steps:
     - name: Checkout
       uses: actions/checkout@v7
@@ -41,10 +52,10 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v6
       with:
-        dotnet-version: '10.x'
-        dotnet-quality: 'ga'
+        global-json-file: global.json
 
     - name: Build Code
+      shell: bash # the loop below; windows-latest defaults to pwsh
       run: |
         for project in \
           ./v2rayN/ServiceLib/ServiceLib.csproj \
@@ -57,8 +68,15 @@ jobs:
     - name: Test Code
       run: dotnet test --project ./v2rayN/ServiceLib.Tests -c Release --no-build --results-directory ./TestResults -- --report-trx
 
-    - name: Publish test summary
+    - name: Upload test results
       if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: ServiceLib-tests-${{ runner.os }}
+        path: ./TestResults/*.trx
+
+    - name: Publish test summary
+      if: always() && runner.os == 'Linux'
       uses: EnricoMi/publish-unit-test-result-action@v2
       with:
         files: ./TestResults/*.trx
