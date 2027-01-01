@@ -108,16 +108,26 @@ jobs:
         run: |
           set -euo pipefail
           upstream_changes="$(git diff --name-only --no-renames origin/master upstream/master -- .github/workflows/)"
-          fork_changes=''
-          if [[ "$REBASE_CONFLICT" == 'false' ]]; then
-            fork_changes="$(git diff --name-only --no-renames "origin/${PATCH_BRANCH}" HEAD -- .github/workflows/)"
+          # A conflicting rebase leaves no fork tree to review and publishes
+          # nothing, so the conflict step below reports it and asks for the
+          # workflow review there. Filing it as a review left the conflict out
+          # of the only open issue (#51, #63). The mirror waits: its new
+          # workflow content is still unreviewed.
+          if [[ "$REBASE_CONFLICT" == 'true' ]]; then
+            echo "review=false" >> "$GITHUB_OUTPUT"
+            if [[ -n "$upstream_changes" ]]; then
+              echo "defer_mirror=true" >> "$GITHUB_OUTPUT"
+            fi
+            echo 'The rebase conflicts; the conflict issue carries the workflow review.'
+            exit 0
           fi
+          fork_changes="$(git diff --name-only --no-renames "origin/${PATCH_BRANCH}" HEAD -- .github/workflows/)"
           if [[ -z "$upstream_changes" && -z "$fork_changes" ]]; then
             echo "review=false" >> "$GITHUB_OUTPUT"
             echo "No workflow changes awaiting review."
             exit 0
           fi
-          if [[ "$REBASE_CONFLICT" == 'false' && -z "$fork_changes" ]] \
+          if [[ -z "$fork_changes" ]] \
              && git merge-base --is-ancestor origin/master upstream/master; then
             {
               echo "review=false"
@@ -401,6 +411,12 @@ jobs:
           # substitution strips trailing newlines, so an appended list lost its
           # blank line and ran straight into the heading (issue #24).
           commits="$(git log --oneline --max-count=30 "HEAD..upstream/master")"
+          # The push that resolves the conflict also publishes workflow files,
+          # so the recipe always asks for their review: upstream can change
+          # more of them while this issue stays open. It starts from the
+          # published branch: after a fetch the lease would let a stale local
+          # patches overwrite commits it never had.
+          workflows="$(git diff --name-only --no-renames origin/master upstream/master -- .github/workflows/)"
           body="$(printf '%s\n' \
             'The hourly sync could not rebase the patch stack onto the latest upstream `master`.' \
             '' \
@@ -409,14 +425,26 @@ jobs:
             'To resolve it locally:' \
             '' \
             '```bash' \
+            'git fetch origin' \
             'git fetch upstream master' \
-            'git checkout patches' \
+            'git checkout --detach origin/patches   # not a local patches branch, which may be stale' \
             'git rebase upstream/master' \
-            '# resolve, then:' \
+            '# resolve, then review the workflow changes that the pushes below publish:' \
+            'git diff origin/master upstream/master -- .github/workflows/' \
+            'git diff origin/patches HEAD -- .github/workflows/' \
             '# with the rebase finished, run the same tests as the sync; push only if they pass:' \
             'dotnet run --project v2rayN/ServiceLib.Tests/ServiceLib.Tests.csproj -c Release' \
-            'git push --force-with-lease origin patches' \
+            'git push origin upstream/master:master' \
+            'git push --force-with-lease origin HEAD:refs/heads/patches' \
             '# the sync rebuilds oldos from patches by itself' \
+            '```' \
+            '' \
+            'A push introducing new workflow content needs a credential with the workflow scope. The mirror push also starts the builds upstream runs on pushes to master; they publish nothing, so let them run.' \
+            '' \
+            'Upstream workflow files changed since the last reviewed mirror:' \
+            '' \
+            '```' \
+            "${workflows:-(none when this issue was filed)}" \
             '```' \
             '' \
             'Upstream commits waiting to be integrated:' \
