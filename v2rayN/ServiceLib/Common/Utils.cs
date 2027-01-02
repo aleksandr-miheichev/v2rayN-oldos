@@ -952,7 +952,7 @@ public class Utils
         try
         {
             var version = typeof(Utils).Assembly.GetName().Version ?? Assembly.GetEntryAssembly()?.GetName().Version;
-            return version?.ToString(3) ?? "0.0.0";
+            return version?.ToString() ?? "0.0.0";
         }
         catch (Exception ex)
         {
